@@ -1,9 +1,12 @@
 /**
- * Classifica um exercício em grupo muscular pelo nome.
+ * Classifica um exercício em grupo muscular.
  *
- * É heurística: o usuário não precisa marcar nada, e para uso pessoal acerta
- * a grande maioria. O objetivo é sinalizar desequilíbrio de volume (ex: 14
- * séries de peito contra 4 de costas na semana), não ser uma classificação
+ * Exercícios da base de exercícios usam os músculos registrados nela. Os
+ * demais (nomes digitados à mão) usam uma heurística pelo nome: o usuário não
+ * precisa marcar nada, e para uso pessoal ela acerta a grande maioria.
+ *
+ * O objetivo é sinalizar desequilíbrio de volume (ex: 14 séries de peito
+ * contra 4 de costas na semana), não ser uma classificação
  * anatômica exata.
  */
 
@@ -51,7 +54,33 @@ function normalize(text: string): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-export function muscleGroupOf(exerciseName: string): MuscleGroup {
+/** Grupo do gráfico para cada músculo da base de exercícios (services/exerciseCatalog) */
+const CATALOG_MUSCLES: Record<string, MuscleGroup> = {
+  peito: 'Peito',
+  dorsais: 'Costas',
+  'meio-das-costas': 'Costas',
+  'inferior-das-costas': 'Costas',
+  trapezio: 'Costas',
+  quadriceps: 'Pernas',
+  isquiotibiais: 'Pernas',
+  gluteos: 'Pernas',
+  panturrilhas: 'Pernas',
+  adutores: 'Pernas',
+  abdutores: 'Pernas',
+  ombros: 'Ombro',
+  biceps: 'Bíceps',
+  triceps: 'Tríceps',
+  abdominais: 'Abdômen',
+};
+
+/**
+ * Grupo muscular do exercício. Quando ele está na base de exercícios, vale o
+ * músculo principal registrado lá; senão, o palpite pelo nome.
+ */
+export function muscleGroupOf(exerciseName: string, catalogMuscles?: string[]): MuscleGroup {
+  const fromCatalog = catalogMuscles?.map(m => CATALOG_MUSCLES[m]).find(Boolean);
+  if (fromCatalog) return fromCatalog;
+
   const name = normalize(exerciseName);
   for (const [group, terms] of RULES) {
     if (terms.some(t => name.includes(normalize(t)))) return group;

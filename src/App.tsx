@@ -22,12 +22,23 @@ import {
   Play,
   WifiOff,
   SkipForward,
+  BookOpen,
 } from 'lucide-react';
 import { AppSwitcher } from './components/AppSwitcher';
 import { Login } from './components/Login';
 import { motion, AnimatePresence } from 'motion/react';
 import { Squad, ViewType, TreinoTab, DietaTab, Exercise } from './types';
 import { muscleGroupOf, MUSCLE_COLORS, type MuscleGroup } from './services/muscleGroups';
+import {
+  useExerciseCatalog,
+  findByName,
+  exerciseSummary,
+  muscleLabel,
+  equipmentLabel,
+  levelLabel,
+  type CatalogExercise,
+} from './services/exerciseCatalog';
+import { ExerciseNameInput } from './components/ExerciseNameInput';
 import { collectWeekFacts, generateWeeklyReport } from './services/weeklyReport';
 import {
   enfileirar,
@@ -269,6 +280,8 @@ export default function App() {
   }, []);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
   const [editingExercise, setEditingExercise] = useState<{dayId: string, exercise: Exercise} | null>(null);
+  // Base de exercícios (nomes, músculos e passo a passo): services/exerciseCatalog.ts
+  const exerciseCatalog = useExerciseCatalog();
   const [squadId, setSquadId] = useState<string | null>(null);
   const [isPersonal, setIsPersonal] = useState(false);
   const [checkingSquad, setCheckingSquad] = useState(true);
@@ -1668,6 +1681,7 @@ useEffect(() => {
                         skipped={pulados.has(ex.id)}
                         onSkip={() => pularExercicio(ex.id)}
                         showEdit={false}
+                        guide={findByName(exerciseCatalog, ex.name)}
                       />
                     ))
                   ) : (
@@ -1960,7 +1974,7 @@ useEffect(() => {
             const volume: Record<string, number> = {};
             for (const day of squad.weeklyPlan) {
               for (const ex of day.exercises) {
-                const g = muscleGroupOf(ex.name);
+                const g = muscleGroupOf(ex.name, findByName(exerciseCatalog, ex.name)?.musculos);
                 volume[g] = (volume[g] ?? 0) + (ex.sets || 0);
               }
             }
@@ -2377,7 +2391,7 @@ useEffect(() => {
               role="dialog"
               aria-modal="true"
               aria-labelledby="editor-exercicio-titulo"
-              className="bg-[var(--surface)] border border-[var(--border)] w-full max-w-md rounded-3xl overflow-hidden shadow-2xl"
+              className="bg-[var(--surface)] border border-[var(--border)] w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl shadow-2xl"
             >
               <div className="p-6 border-b border-[var(--border)] flex justify-between items-center">
                 <h3 id="editor-exercicio-titulo" className="text-xl font-bold">Editar Exercício</h3>
@@ -2389,12 +2403,23 @@ useEffect(() => {
               <div className="p-6 space-y-4">
                 <div>
                   <label htmlFor="editor-nome" className="text-xs font-bold text-[var(--text-2)] uppercase mb-1 block">Nome do Exercício</label>
-                  <input id="editor-nome" 
-                    type="text" 
+                  <ExerciseNameInput
+                    id="editor-nome"
+                    selectOnFocus
                     value={editingExercise.exercise.name}
-                    onChange={(e) => setEditingExercise({ ...editingExercise, exercise: { ...editingExercise.exercise, name: e.target.value } })}
-                    className="w-full bg-[var(--surface-3)] border-none rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-[var(--accent)] outline-none"
+                    onChange={name => setEditingExercise({ ...editingExercise, exercise: { ...editingExercise.exercise, name } })}
+                    placeholder="Digite para buscar — ex: supino"
+                    className="w-full bg-[var(--surface-3)] border-none rounded-xl px-4 py-3 text-sm text-[var(--text)] placeholder:text-[var(--text-3)] focus:ring-2 focus:ring-[var(--accent)] outline-none"
                   />
+                  {(() => {
+                    const match = findByName(exerciseCatalog, editingExercise.exercise.name);
+                    return match ? (
+                      <p className="text-[11px] text-[var(--text-2)] mt-1.5">
+                        Da base de exercícios: {exerciseSummary(match)}
+                        {match.nivel ? ` · ${levelLabel(match.nivel)}` : ''}
+                      </p>
+                    ) : null;
+                  })()}
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
@@ -2543,7 +2568,7 @@ function formatRestDisplay(rest: string): string {
 
 function ExerciseItem({
   exercise, setsDone, loadData, onSetToggle, onToggleAll, onLoadChange, isPR = false, previous,
-  skipped = false, onSkip, onEdit, showEdit = true,
+  skipped = false, onSkip, onEdit, showEdit = true, guide,
 }: {
   exercise: Exercise;
   setsDone: boolean[];
@@ -2559,8 +2584,11 @@ function ExerciseItem({
   onSkip?: () => void;
   onEdit?: () => void;
   showEdit?: boolean;
+  /** O mesmo exercício na base de exercícios: músculos e passo a passo */
+  guide?: CatalogExercise;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const doneCount = setsDone.filter(Boolean).length;
   const allDone = doneCount === exercise.sets;
 
@@ -2703,11 +2731,63 @@ function ExerciseItem({
               {previous && (
                 <p className="text-[11.5px] text-[var(--text-3)] mt-0.5">Anterior: {previous}</p>
               )}
+
+              {guide && guide.passos.length > 0 && (
+                <ExerciseGuide exercise={guide} open={showGuide} onToggle={() => setShowGuide(v => !v)} />
+              )}
             </div>
           </motion.div>
         )}
       </AnimatePresence>
     </motion.div>
+  );
+}
+
+// ── Passo a passo da base de exercícios ───────────────────────────────────────
+function ExerciseGuide({ exercise, open, onToggle }: { exercise: CatalogExercise; open: boolean; onToggle: () => void }) {
+  const chips = [
+    ...exercise.musculos.map(m => ({ text: muscleLabel(m), main: true })),
+    ...exercise.secundarios.map(m => ({ text: muscleLabel(m), main: false })),
+  ];
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="min-h-11 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)] hover:underline"
+      >
+        <BookOpen size={14} aria-hidden="true" />
+        {open ? 'Esconder passo a passo' : 'Como fazer'}
+      </button>
+
+      {open && (
+        <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-3">
+          <div className="flex flex-wrap gap-1.5" aria-label="Músculos trabalhados">
+            {chips.map(chip => (
+              <span key={chip.text}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                  chip.main ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--surface-3)] text-[var(--text-2)]'
+                }`}>
+                {chip.text}
+              </span>
+            ))}
+          </div>
+
+          <ol className="list-decimal pl-5 space-y-1.5 text-[12.5px] leading-relaxed text-[var(--text-2)]">
+            {exercise.passos.map((step, i) => <li key={i}>{step}</li>)}
+          </ol>
+
+          <p className="text-[11px] text-[var(--text-3)]">
+            {[
+              exercise.equipamento ? equipmentLabel(exercise.equipamento) : null,
+              exercise.nivel ? levelLabel(exercise.nivel) : null,
+            ].filter(Boolean).join(' · ')}
+          </p>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -2777,16 +2857,18 @@ function LoadTracker({
 
       {/* Form criar */}
       {adding && (
-        <div className="bg-[var(--surface)] border border-[var(--accent-line)] rounded-xl p-4 mb-4 flex gap-2 items-center">
-          <input
-            autoFocus
-            aria-label="Nome do exercício"
-            value={newName}
-            onChange={e => setNewName(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { setNewName(''); setAdding(false); } }}
-            placeholder="Nome do exercício — ex: Supino"
-            className="flex-1 bg-[var(--bg)] border border-[var(--border-strong)] rounded-lg px-3 py-2.5 text-sm text-[var(--text)] placeholder-[var(--text-3)] outline-none focus:border-[var(--accent-line)] transition-colors"
-          />
+        <div className="bg-[var(--surface)] border border-[var(--accent-line)] rounded-xl p-4 mb-4 flex gap-2 items-start">
+          <div className="flex-1 min-w-0">
+            <ExerciseNameInput
+              autoFocus
+              aria-label="Nome do exercício"
+              value={newName}
+              onChange={setNewName}
+              onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { setNewName(''); setAdding(false); } }}
+              placeholder="Nome do exercício — ex: Supino"
+              className="w-full bg-[var(--bg)] border border-[var(--border-strong)] rounded-lg px-3 py-2.5 text-sm text-[var(--text)] placeholder-[var(--text-3)] outline-none focus:border-[var(--accent-line)] transition-colors"
+            />
+          </div>
           <button onClick={commit} disabled={creating}
             className="px-4 py-2.5 bg-[var(--accent)] hover:bg-[var(--btn-bg-hover)] disabled:opacity-60 rounded-lg text-xs text-[var(--btn-fg)] font-semibold min-w-[64px] transition-all">
             {creating ? '...' : 'Criar'}
