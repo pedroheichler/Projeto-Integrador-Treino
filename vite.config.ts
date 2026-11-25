@@ -35,7 +35,8 @@ export default defineConfig(({ mode }) => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
+          // json: a base de exercícios (public/exercicios.json) também funciona offline
+          globPatterns: ['**/*.{js,css,html,png,svg,woff2,json}'],
           navigateFallback: '/treino/index.html',
           runtimeCaching: [
             {
