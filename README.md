@@ -73,8 +73,27 @@ cd server && ./gradlew test    # 38 testes do servidor, incluindo as regras RN01
 |---|---|
 | RN01: a sequência só conta o dia em que todos os exercícios do treino foram concluídos | `RpcService` (`completed_training_days`) |
 | RN02: recorde é a série concluída de maior carga; no empate, a de mais repetições | `RpcService` (`exercise_personal_records`) |
-| RN03: meta de água sugerida pelo peso (35 ml/kg), editável | Tela de Dieta (em desenvolvimento por outro integrante) |
+| RN03: meta de água sugerida pelo peso (35 ml/kg), editável | Tela de Dieta (`src/components/Dieta.tsx`) |
 | RN04: só o admin gera ou revoga o código de convite e remove membros | `RpcService` e `AccessRules` |
 | RN05: a IA só sugere ajuste de carga em exercício com 3 ou mais execuções registradas | `AiService` (servidor) |
 
 As regras RN01, RN02 e RN04 existem nos dois backends: `android/.../backend/RpcService.java` e `server/.../rules/RpcService.java`.
+
+## Base de exercícios
+
+O app traz uma base com 873 exercícios em português, cada um com músculos trabalhados, equipamento, nível e passo a passo. Ela é usada em três lugares:
+
+- **Sugestões ao digitar:** ao criar ou editar um exercício, o campo de nome sugere exercícios da base (por nome, músculo ou equipamento). O nome continua livre.
+- **Como fazer:** no treino do dia, os exercícios que estão na base mostram o passo a passo e os músculos trabalhados.
+- **Volume por grupo muscular:** o gráfico da aba Progresso usa os músculos registrados na base; para nomes digitados à mão, continua usando o palpite pelo nome.
+
+A base fica em `public/exercicios.json` e vai dentro do app, então funciona sem internet. Ela só é carregada quando alguma tela precisa dela.
+
+**Fonte:** [gugeldev/exercicios-bd-ptbr](https://github.com/gugeldev/exercicios-bd-ptbr), tradução para o português do [free-exercise-db](https://github.com/yuhonas/free-exercise-db). Licença CC0 1.0 (domínio público). As imagens do projeto original não foram incluídas, porque não têm a mesma licença dos dados.
+
+Para atualizar a base (a versão usada fica registrada no próprio arquivo):
+
+```bash
+node scripts/importar-exercicios.mjs            # versão fixada no script
+node scripts/importar-exercicios.mjs <commit>   # outra versão do repositório de origem
+```
