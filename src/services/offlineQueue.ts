@@ -75,20 +75,41 @@ export function observarFila(ouvinte: Ouvinte): () => void {
   return () => ouvintes.delete(ouvinte);
 }
 
+const mesmaChave = (a: OperacaoPendente, b: OperacaoPendente) => a.tipo === b.tipo && a.chave === b.chave;
+
+// Sem rede, servidor fora do ar ou sessão vencida: o registro está certo, é só
+// tentar de novo mais tarde. Diferente de um registro que o servidor recusa.
+function falhaTemporaria(err: unknown): boolean {
+  const { code, status } = (err ?? {}) as { code?: string; status?: number };
+  return code === 'network' || status === 401 || (status ?? 0) >= 500;
+}
+
 /** Envia uma operação; se falhar ou estiver offline, guarda para depois. */
 export async function enfileirar(op: OperacaoPendente): Promise<void> {
+  // Junta com o que já estava pendente para a mesma chave: cada operação traz
+  // só os campos que mudaram (ajustar o peso não informa "feito"), então
+  // substituir a anterior apagaria a marcação da série.
+  const anterior = fila.find(item => mesmaChave(item, op));
+  const completa = { ...op, dados: { ...anterior?.dados, ...op.dados } } as OperacaoPendente;
+
   if (navigator.onLine) {
     try {
-      await executar(op);
+      await executar(completa);
+      // O servidor já tem o valor mais novo: o que estava pendente ficou
+      // velho e não pode subir depois por cima dele.
+      if (anterior && fila.includes(anterior)) {
+        fila = fila.filter(item => item !== anterior);
+        salvar();
+        avisar();
+      }
       return;
     } catch (err) {
       console.warn('Envio falhou, guardando para sincronizar depois:', err);
     }
   }
 
-  // Substitui a operação anterior da mesma chave — só o último valor importa
-  fila = fila.filter(item => !(item.tipo === op.tipo && item.chave === op.chave));
-  fila.push({ ...op, criadoEm: Date.now(), tentativas: 0 });
+  fila = fila.filter(item => !mesmaChave(item, op));
+  fila.push({ ...completa, criadoEm: Date.now(), tentativas: 0 });
   salvar();
   avisar();
 }
@@ -116,24 +137,32 @@ export async function sincronizar(): Promise<void> {
   falhou = false;
   avisar();
 
-  const restantes: ItemFila[] = [];
+  const enviados = new Set<ItemFila>();
+  const recusados = new Set<ItemFila>();
 
-  for (const item of fila) {
+  // Percorre uma cópia: enquanto os envios acontecem, o usuário continua
+  // treinando e a fila pode receber registros novos.
+  for (const item of [...fila]) {
+    // Já foi trocado por uma versão mais nova da mesma série
+    if (!fila.includes(item)) continue;
     try {
       await executar(item);
+      enviados.add(item);
     } catch (err) {
       console.error('Falha ao sincronizar item da fila:', err);
-      const tentativas = item.tentativas + 1;
-      // Desiste depois de várias tentativas para não travar a fila inteira
-      // num registro problemático (ex: exercício apagado no servidor).
-      if (tentativas < MAX_TENTATIVAS) {
-        restantes.push({ ...item, tentativas });
-      }
       falhou = true;
+      // Sem rede não adianta insistir nos próximos, e a falha não é do registro
+      if (falhaTemporaria(err)) break;
+      recusados.add(item);
     }
   }
 
-  fila = restantes;
+  fila = fila
+    .filter(item => !enviados.has(item))
+    .map(item => (recusados.has(item) ? { ...item, tentativas: item.tentativas + 1 } : item))
+    // Desiste depois de várias tentativas para não travar a fila inteira
+    // num registro problemático (ex: exercício apagado no servidor).
+    .filter(item => item.tentativas < MAX_TENTATIVAS);
   salvar();
   sincronizando = false;
   avisar();
