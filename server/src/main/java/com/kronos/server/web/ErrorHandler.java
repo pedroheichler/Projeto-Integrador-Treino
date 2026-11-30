@@ -3,6 +3,8 @@ package com.kronos.server.web;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -22,11 +24,23 @@ public class ErrorHandler {
         return error(e.status, e.getMessage(), e.code);
     }
 
-    /** Ex: violação de UNIQUE, NOT NULL ou chave estrangeira. O detalhe fica só no log. */
+    /**
+     * Erros de banco. O detalhe fica só no log.
+     *
+     * Dado recusado (UNIQUE, NOT NULL, chave estrangeira, valor fora do tipo) é
+     * erro de quem pediu: 400. Qualquer outra falha é o banco fora do ar ou
+     * lento: 503, para a interface tratar como "sem conexão" (abre a cópia
+     * local do plano e guarda as séries para enviar depois).
+     */
     @ExceptionHandler(DataAccessException.class)
     public ResponseEntity<Map<String, Object>> database(DataAccessException e) {
-        log.warn("Erro de banco: {}", e.getMostSpecificCause().getMessage());
-        return error(400, "Não foi possível gravar os dados.", "db_error");
+        boolean rejected = e instanceof DataIntegrityViolationException || e instanceof BadSqlGrammarException;
+        if (rejected) {
+            log.warn("Erro de banco: {}", e.getMostSpecificCause().getMessage());
+            return error(400, "Não foi possível gravar os dados.", "db_error");
+        }
+        log.error("Banco indisponível: {}", e.getMostSpecificCause().getMessage());
+        return error(503, "O servidor está indisponível no momento. Tente de novo em instantes.", "db_unavailable");
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
