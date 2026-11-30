@@ -234,10 +234,17 @@ public class AiService {
      */
     String loadAdjustmentRule(String userId) {
         List<Map<String, Object>> sessions = jdbc.queryForList(
-            "SELECT e.id, e.name, s.date, MAX(s.weight) AS weight, MAX(s.reps) AS reps " +
+            // A série mais pesada de cada dia, com as repetições dela (no empate de
+            // carga, a de mais repetições, como na RN02). Juntar a maior carga com
+            // o maior número de repetições do dia inventaria uma série: o
+            // aquecimento de 40 kg x 15 viraria "80 kg x 15".
+            "SELECT e.id, e.name, s.date, s.weight, MAX(s.reps) AS reps " +
             "FROM set_logs s JOIN exercises e ON e.id = s.exercise_id " +
-            "WHERE s.user_id = ? AND s.done AND s.weight IS NOT NULL " +
-            "GROUP BY e.id, e.name, s.date ORDER BY e.name, e.id, s.date",
+            "WHERE s.user_id = ? AND s.done AND s.weight IS NOT NULL AND s.weight = (" +
+            "  SELECT MAX(top.weight) FROM set_logs top " +
+            "  WHERE top.user_id = s.user_id AND top.exercise_id = s.exercise_id " +
+            "  AND top.date = s.date AND top.done) " +
+            "GROUP BY e.id, e.name, s.date, s.weight ORDER BY e.name, e.id, s.date",
             userId);
 
         // Agrupa por exercício, mantendo as execuções em ordem de data

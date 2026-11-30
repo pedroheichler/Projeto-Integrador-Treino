@@ -55,6 +55,24 @@ class AiTest extends ApiTestBase {
     }
 
     @Test
+    void rn05_historicoMostraASerieMaisPesadaDoDiaComAsRepeticoesDela() {
+        User ana = newUser("Ana");
+        String squad = newSquad(ana, "Squad");
+        String supino = newExercise(ana, dayId(ana, squad, 0), "Supino reto");
+
+        for (String date : List.of("2026-11-03", "2026-11-05", "2026-11-07")) {
+            logSet(ana, supino, date, 0, 40.0, 15, true); // aquecimento
+            logSet(ana, supino, date, 1, 80.0, 6, true);  // série de trabalho
+            logSet(ana, supino, date, 2, 80.0, 5, true);
+        }
+
+        String rule = ai.loadAdjustmentRule(ana.id);
+        // 80 kg x 15 nunca aconteceu: as 15 repetições foram com 40 kg
+        assertTrue(rule.contains("2026-11-07 80.0 kg x 6"), rule);
+        assertFalse(rule.contains("x 15"), rule);
+    }
+
+    @Test
     void rn05_regraVaiNoPedidoParaAIA() {
         User ana = newUser("Ana");
         assertEquals(200, post("/ai", ana.token, chat("Posso aumentar a carga do supino?")).status);
