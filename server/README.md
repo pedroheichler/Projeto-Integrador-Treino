@@ -51,13 +51,14 @@ Para testar as telas de IA sem chave e sem custo, suba o servidor com `KRONOS_FA
 ./gradlew test
 ```
 
-São 38 testes que sobem o servidor inteiro sobre um PostgreSQL embutido e falam com ele por HTTP, como a interface faz. A API da Anthropic é trocada por um servidor falso (`FakeAnthropic`), então os testes não usam chave nem gastam créditos.
+São 44 testes. Quase todos sobem o servidor inteiro sobre um PostgreSQL embutido e falam com ele por HTTP, como a interface faz. A API da Anthropic é trocada por um servidor falso (`FakeAnthropic`), então os testes não usam chave nem gastam créditos.
 
 | Arquivo | O que cobre |
 |---|---|
 | `AuthTest` | RF01: cadastro, login, logout, sessão inválida |
 | `QueryTest` | CRUD genérico, formatos de data, upsert e isolamento de dados entre usuários e squads |
-| `BusinessRulesTest` | RN01 (sequência), RN02 (recorde), RN04 (admin do squad), sessão de treino e dieta |
+| `BusinessRulesTest` | RN01 (sequência, inclusive com exercício tirado do plano e com o fuso do usuário), RN02 (recorde), RN04 (admin do squad), sessão de treino e dieta |
+| `web/ErrorHandlerTest` | Banco fora do ar responde 503 (a interface trata como "sem conexão"); dado recusado responde 400 |
 | `ai/AiTest` | RF07 e RN05: chat em streaming, ferramenta de treino, análise de comida |
 | `FilesTest` | Envio de fotos de perfil e de squad |
 
