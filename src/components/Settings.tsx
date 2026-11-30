@@ -90,6 +90,9 @@ function SquadSetup({ onComplete }: { onComplete: () => void }) {
           <label htmlFor="novo-squad-nome" className="block text-xs font-bold text-[var(--text-2)] uppercase tracking-widest mb-2">Nome do squad</label>
           <input id="novo-squad-nome" value={nome} onChange={e => setNome(e.target.value)} placeholder="Ex: Os Brutos do CT"
             className="w-full bg-[var(--surface-3)] border-none rounded-xl px-4 py-3 text-sm text-[var(--btn-fg)] outline-none focus:ring-2 focus:ring-[var(--accent)] mb-4" />
+          <p className="text-xs text-[var(--text-2)] mb-4">
+            Seu plano pessoal fica guardado e volta se você sair do squad.
+          </p>
           {erro && <p role="alert" className="text-[var(--danger)] text-xs mb-3">{erro}</p>}
           <button onClick={criarSquad} disabled={loading}
             className="w-full bg-[var(--accent)] hover:bg-[var(--btn-bg-hover)] disabled:opacity-60 text-[var(--btn-fg)] py-3 rounded-xl text-sm font-semibold transition-all">
@@ -154,13 +157,15 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
   const [avatarUploadError, setAvatarUploadError] = useState('');
   const [profileStatus, setProfileStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  // Nome que está salvo de verdade (o campo pode ter um texto ainda não salvo)
+  const savedNameRef = useRef('');
 
   // Squad
   const [squadName, setSquadName] = useState(squad.name);
   const [squadIcon, setSquadIcon] = useState(squad.icon || '');
   const [squadIconUploading, setSquadIconUploading] = useState(false);
   const [squadIconUploadError, setSquadIconUploadError] = useState('');
-  const [squadStatus, setSquadStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [squadStatus, setSquadStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const squadIconInputRef = useRef<HTMLInputElement>(null);
 
   // Criou, entrou ou saiu de um squad: os campos passam a mostrar o squad atual
@@ -177,7 +182,10 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
       .eq('id', session.user.id)
       .single()
       .then(({ data }) => {
-        if (data?.name) setDisplayName(data.name);
+        if (data?.name) {
+          setDisplayName(data.name);
+          savedNameRef.current = data.name;
+        }
         if (data?.avatar_url) setAvatarUrl(data.avatar_url);
       });
   }, [session.user.id]);
@@ -198,12 +206,22 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
       setAvatarUploading(false);
       return;
     }
-    const url = publicUrl('avatars', path);
-    await api.from('profiles').upsert({ id: session.user.id, avatar_url: url }, { onConflict: 'id' });
-    const urlWithCache = url + '?t=' + Date.now();
-    setAvatarUrl(urlWithCache);
-    onProfileUpdate(displayName, urlWithCache);
+    // O arquivo fica sempre no mesmo endereço e o navegador guarda a imagem por
+    // 1 hora: o ?v= vai salvo junto para a foto nova aparecer depois de
+    // recarregar e para os colegas de squad.
+    const url = publicUrl('avatars', path) + '?v=' + Date.now();
+    const { error: saveError } = await api
+      .from('profiles')
+      .upsert({ id: session.user.id, avatar_url: url }, { onConflict: 'id' });
     setAvatarUploading(false);
+    if (saveError) {
+      console.error('Erro ao salvar a foto no perfil:', saveError);
+      setAvatarUploadError('Não foi possível salvar a foto. Tente de novo.');
+      return;
+    }
+    setAvatarUrl(url);
+    // Só a foto mudou: o nome continua o que está salvo, não o que está no campo
+    onProfileUpdate(savedNameRef.current, url);
   };
 
   const uploadSquadIcon = async (file: File) => {
@@ -222,11 +240,18 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
       setSquadIconUploading(false);
       return;
     }
-    const url = publicUrl('squad-icons', path);
-    await api.from('squads').update({ icon: url }).eq('id', squad.id);
-    setSquadIcon(url + '?t=' + Date.now());
-    onSquadUpdate(squadName, url);
+    // ?v= salvo junto, pelo mesmo motivo da foto de perfil
+    const url = publicUrl('squad-icons', path) + '?v=' + Date.now();
+    const { error: saveError } = await api.from('squads').update({ icon: url }).eq('id', squad.id);
     setSquadIconUploading(false);
+    if (saveError) {
+      console.error('Erro ao salvar a foto do squad:', saveError);
+      setSquadIconUploadError('Não foi possível salvar a foto. Tente de novo.');
+      return;
+    }
+    setSquadIcon(url);
+    // Só a foto mudou: o nome continua o que está salvo, não o que está no campo
+    onSquadUpdate(squad.name, url);
   };
 
   // ── Admin do squad (RN04): código de convite e remoção de membros ──
@@ -273,6 +298,7 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
       setTimeout(() => setProfileStatus('idle'), 3000);
       return;
     }
+    savedNameRef.current = displayName;
     onProfileUpdate(displayName, avatarUrl);
     setProfileStatus('saved');
     setTimeout(() => setProfileStatus('idle'), 2000);
@@ -280,10 +306,16 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
 
   const saveSquad = async () => {
     setSquadStatus('saving');
-    await api
+    const { error } = await api
       .from('squads')
       .update({ name: squadName, icon: squadIcon })
       .eq('id', squad.id);
+    if (error) {
+      console.error('Erro ao salvar o squad:', error);
+      setSquadStatus('error');
+      setTimeout(() => setSquadStatus('idle'), 3000);
+      return;
+    }
     onSquadUpdate(squadName, squadIcon);
     setSquadStatus('saved');
     setTimeout(() => setSquadStatus('idle'), 2000);
@@ -356,7 +388,11 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 className="hidden"
-                onChange={e => e.target.files?.[0] && uploadAvatar(e.target.files[0])}
+                onChange={e => {
+                  const file = e.target.files?.[0];
+                  e.target.value = ''; // permite escolher a mesma foto de novo
+                  if (file) uploadAvatar(file);
+                }}
               />
               <button
                 onClick={() => avatarInputRef.current?.click()}
@@ -434,7 +470,11 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   className="hidden"
-                  onChange={e => e.target.files?.[0] && uploadSquadIcon(e.target.files[0])}
+                  onChange={e => {
+                    const file = e.target.files?.[0];
+                    e.target.value = ''; // permite escolher a mesma foto de novo
+                    if (file) uploadSquadIcon(file);
+                  }}
                 />
                 <button
                   onClick={() => squadIconInputRef.current?.click()}
@@ -468,9 +508,14 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
                 disabled={squadStatus === 'saving'}
                 className="bg-[var(--accent)] hover:bg-[var(--btn-bg-hover)] disabled:opacity-60 text-[var(--btn-fg)] px-6 py-2 rounded-xl text-sm font-semibold transition-all"
               >
-                {squadStatus === 'saving' ? 'Salvando...' : squadStatus === 'saved' ? 'Salvo!' : 'Salvar'}
+                {squadStatus === 'saving' ? 'Salvando...' : squadStatus === 'saved' ? 'Salvo!' : squadStatus === 'error' ? 'Erro!' : 'Salvar'}
               </button>
             </div>
+            {squadStatus === 'error' && (
+              <p role="alert" className="text-xs text-[var(--danger)] text-right">
+                Não foi possível salvar o squad. Tente de novo.
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -498,10 +543,18 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
                 </div>
                 {squad.inviteCode && (
                   <button
-                    onClick={() => {
-                      navigator.clipboard?.writeText(squad.inviteCode || '');
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 2000);
+                    onClick={async () => {
+                      // Só avisa "copiado" se a cópia aconteceu de verdade
+                      // (sem HTTPS o navegador não oferece a área de transferência)
+                      try {
+                        if (!navigator.clipboard) throw new Error('Área de transferência indisponível');
+                        await navigator.clipboard.writeText(squad.inviteCode || '');
+                        setTeamError('');
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 2000);
+                      } catch {
+                        setTeamError('Não foi possível copiar. Anote o código acima.');
+                      }
                     }}
                     className="min-w-11 min-h-11 flex items-center justify-center bg-[var(--surface-3)] hover:bg-[var(--border-strong)] rounded-xl text-[var(--text-2)] hover:text-[var(--text)] transition-all"
                     title="Copiar código"
