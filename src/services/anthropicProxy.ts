@@ -49,17 +49,22 @@ function proxyUrl(): string {
 async function parseError(response: Response): Promise<Error> {
   let message = 'Não foi possível falar com a IA. Tente novamente.';
 
+  let code: string | undefined;
+
   try {
-    const body = await response.json() as { error?: { message?: string } | string; message?: string };
+    const body = await response.json() as { error?: { message?: string; code?: string } | string; message?: string };
     if (typeof body.error === 'string') message = body.error;
     else if (body.error?.message) message = body.error.message;
     else if (body.message) message = body.message;
+    if (typeof body.error === 'object' && body.error?.code) code = body.error.code;
   } catch {
     // Mantém a mensagem segura e amigável quando o upstream não devolve JSON.
   }
 
-  const error = new Error(message) as Error & { status?: number };
+  // code distingue os motivos de um mesmo status (ex: 503 ia_ocupada × ia_desligada)
+  const error = new Error(message) as Error & { status?: number; code?: string };
   error.status = response.status;
+  error.code = code;
   return error;
 }
 
@@ -74,7 +79,13 @@ async function requestProxy(operation: AIOperation, request: AIRequest): Promise
     body: JSON.stringify({ operation, request }),
   });
 
-  if (!response.ok) throw await parseError(response);
+  if (!response.ok) {
+    const error = await parseError(response);
+    // Token recusado: encerra a sessão para o app voltar à tela de login,
+    // como o cliente da API já faz nas outras chamadas
+    if (response.status === 401) void api.auth.signOut();
+    throw error;
+  }
   return response;
 }
 

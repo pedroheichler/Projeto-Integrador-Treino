@@ -1,20 +1,30 @@
 import { callAI, type AITextBlock } from './anthropicProxy';
 
+/** O que foi enviado para análise: muda o texto de alguns erros */
+export type FoodInputKind = 'photo' | 'text';
+
 // Traduz erros da API em mensagens que fazem sentido pro usuário
-function friendlyError(err: unknown): Error {
+export function friendlyError(err: unknown, kind: FoodInputKind = 'photo'): Error {
   const candidate = err as { status?: number; response?: { status?: number }; message?: string; name?: string };
   const status = candidate?.status ?? candidate?.response?.status;
-  if (status === 529 || status === 503) {
+  if (status === 503) {
+    // O servidor diz se a IA está desligada (sem chave, ou app sem servidor)
+    // ou só ocupada: tentar de novo não resolve o primeiro caso
+    return new Error(candidate?.message || 'A IA está indisponível no momento. Tente de novo mais tarde.');
+  }
+  if (status === 529) {
     return new Error('A IA está sobrecarregada no momento. Tente de novo em alguns segundos.');
   }
   if (status === 429) {
     return new Error('Muitas requisições seguidas. Aguarde alguns segundos e tente de novo.');
   }
   if (status === 401 || status === 403) {
-    return new Error('Sua sessão expirou. Recarregue a página e entre novamente.');
+    return new Error('Sua sessão expirou. Entre novamente.');
   }
   if (status === 400) {
-    return new Error('Não consegui processar essa imagem. Tente outra foto.');
+    return new Error(kind === 'photo'
+      ? 'Não consegui processar essa imagem. Tente outra foto.'
+      : 'Não consegui processar essa descrição. Tente escrever de outro jeito.');
   }
   if (status === 502) {
     return new Error('O servidor da IA não respondeu. Tente de novo.');
@@ -22,7 +32,9 @@ function friendlyError(err: unknown): Error {
   if (candidate?.message?.includes('fetch') || candidate?.name === 'APIConnectionError') {
     return new Error('Sem conexão. Verifique sua internet e tente de novo.');
   }
-  return err instanceof Error ? err : new Error('Erro inesperado ao analisar a foto.');
+  return err instanceof Error
+    ? err
+    : new Error(kind === 'photo' ? 'Erro inesperado ao analisar a foto.' : 'Erro inesperado ao analisar a descrição.');
 }
 
 export interface FoodAnalysis {
@@ -71,7 +83,7 @@ type FoodContentBlock =
   | { type: 'text'; text: string }
   | { type: 'image'; source: { type: 'base64'; media_type: 'image/jpeg'; data: string } };
 
-async function askAI(content: FoodContentBlock[], fallbackMsg: string): Promise<FoodAnalysis> {
+async function askAI(content: FoodContentBlock[], fallbackMsg: string, kind: FoodInputKind): Promise<FoodAnalysis> {
   let response;
   try {
     response = await callAI('food-analysis', {
@@ -79,21 +91,33 @@ async function askAI(content: FoodContentBlock[], fallbackMsg: string): Promise<
     });
   } catch (err) {
     console.error('Erro na chamada da IA:', err);
-    throw friendlyError(err);
+    throw friendlyError(err, kind);
   }
 
-  const text = response.content
+  const text = (response.content ?? [])
     .filter((b): b is AITextBlock => b.type === 'text')
     .map(b => b.text)
     .join('')
     .trim();
 
+  return parseFoodAnalysis(text, fallbackMsg);
+}
+
+/** Converte o texto devolvido pela IA em FoodAnalysis; resposta ilegível vira fallbackMsg. */
+export function parseFoodAnalysis(text: string, fallbackMsg: string): FoodAnalysis {
   // Extrai o JSON mesmo se vier com texto ao redor
   const match = text.match(/\{[\s\S]*\}/);
   if (!match) throw new Error(fallbackMsg);
 
-  const parsed = JSON.parse(match[0]);
-  if (parsed.error) throw new Error(parsed.error);
+  let parsed: any;
+  try {
+    parsed = JSON.parse(match[0]);
+  } catch {
+    // JSON cortado ou malformado: o usuário não precisa ver um SyntaxError
+    throw new Error(fallbackMsg);
+  }
+  if (!parsed || typeof parsed !== 'object') throw new Error(fallbackMsg);
+  if (parsed.error) throw new Error(String(parsed.error));
 
   return {
     name: String(parsed.name ?? 'Refeição'),
@@ -119,7 +143,8 @@ ${OUTPUT_FORMAT}
 Se não houver comida na foto, responda: {"error": "descrição do problema"}`,
       },
     ],
-    'A IA não retornou um resultado válido. Tente outra foto.'
+    'A IA não retornou um resultado válido. Tente outra foto.',
+    'photo'
   );
 }
 
@@ -144,6 +169,7 @@ ${OUTPUT_FORMAT}
 Se a descrição não for comida ou for impossível estimar, responda: {"error": "descrição do problema"}`,
       },
     ],
-    'A IA não conseguiu entender a descrição. Tente ser mais específico.'
+    'A IA não conseguiu entender a descrição. Tente ser mais específico.',
+    'text'
   );
 }
