@@ -92,6 +92,21 @@ export function exerciseSummary(exercise: CatalogExercise): string {
   ].filter(Boolean).join(' · ');
 }
 
+/**
+ * Músculos do exercício para mostrar na tela: principais primeiro, depois os
+ * secundários. A base repete alguns músculos nas duas listas; aqui cada um
+ * aparece uma vez só.
+ */
+export function muscleChips(exercise: CatalogExercise): { slug: string; text: string; main: boolean }[] {
+  const secondary = exercise.secundarios.filter(slug => !exercise.musculos.includes(slug));
+  return [
+    ...exercise.musculos.map(slug => ({ slug, main: true })),
+    ...secondary.map(slug => ({ slug, main: false })),
+  ]
+    .filter((chip, index, all) => all.findIndex(other => other.slug === chip.slug) === index)
+    .map(chip => ({ ...chip, text: muscleLabel(chip.slug) }));
+}
+
 // ── Carregamento ─────────────────────────────────────────────────────────────
 
 /** Sem acento, minúsculo e sem espaços sobrando: a busca não depende de como foi digitado */

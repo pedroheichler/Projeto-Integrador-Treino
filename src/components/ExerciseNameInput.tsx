@@ -121,7 +121,10 @@ export function ExerciseNameInput({
               aria-selected={index === active}
               // mousedown em vez de click: o campo não perde o foco antes da escolha
               onMouseDown={event => { event.preventDefault(); pick(exercise); }}
-              onMouseEnter={() => setActive(index)}
+              // mousemove e não mouseenter: quando a lista abre, o modal se
+              // recentra e uma sugestão passa por baixo do ponteiro parado. Só
+              // destaca (e deixa o Enter escolher) se a pessoa mexeu o mouse.
+              onMouseMove={() => { if (active !== index) setActive(index); }}
               className={`min-h-11 px-3 py-2 cursor-pointer flex flex-col justify-center ${
                 index === active ? 'bg-[var(--accent-soft)]' : ''
               }`}
