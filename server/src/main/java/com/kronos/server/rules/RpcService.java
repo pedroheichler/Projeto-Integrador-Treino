@@ -71,7 +71,8 @@ public class RpcService {
             case "remove_squad_member":
                 return removeSquadMember(userId, text(args, "p_squad_id"), text(args, "p_user_id"));
             case "completed_training_days":
-                return completedTrainingDays(userId, args.get("p_user_ids"), text(args, "p_from"));
+                return completedTrainingDays(userId, args.get("p_user_ids"), text(args, "p_from"),
+                    args.get("p_tz_offset_minutes"));
             case "exercise_personal_records":
                 return personalRecords(userId);
             case "finish_workout_session":
@@ -183,10 +184,21 @@ public class RpcService {
     /**
      * RN01: dias em que o treino foi concluído por inteiro. Um dia só conta
      * quando todos os exercícios do treino feito naquela data estão marcados
-     * como concluídos; exercícios criados depois da data não entram na conta.
+     * como concluídos. O treino de uma data é o plano como ele era naquele
+     * dia: exercícios criados depois ou tirados do plano até ali (deleted_at)
+     * não entram na conta.
      * Devolve os dias do próprio usuário e de quem divide um squad com ele.
+     *
+     * As datas dos treinos vêm do relógio do usuário e created_at/deleted_at
+     * do relógio do servidor (UTC). tzOffsetMinutes é a diferença entre os
+     * dois (-180 em Brasília): sem ela, um treino montado depois das 21h
+     * parecia ter sido criado no dia seguinte.
      */
-    private List<Map<String, Object>> completedTrainingDays(String userId, Object userIds, String from) {
+    private List<Map<String, Object>> completedTrainingDays(String userId, Object userIds, String from,
+                                                           Object tzOffsetMinutes) {
+        int offset = tzOffsetMinutes instanceof Number
+            ? Math.max(-840, Math.min(840, ((Number) tzOffsetMinutes).intValue()))
+            : 0;
         Set<String> allowed = new HashSet<>(jdbc.queryForList(
             "SELECT DISTINCT other.user_id FROM squad_members mine " +
             "JOIN squad_members other ON other.squad_id = mine.squad_id WHERE mine.user_id = ?",
@@ -207,16 +219,25 @@ public class RpcService {
 
         String users = Rows.placeholders(args.size());
         args.add(from.isBlank() ? LocalDate.of(1970, 1, 1) : parseDate(from, "p_from"));
+        // Um ? de fuso para cada localDate(...) da consulta, na ordem em que aparecem
+        for (int i = 0; i < 3; i++) args.add(offset);
         return jdbc.query(
             "SELECT DISTINCT p.user_id, p.date FROM exercise_progress p " +
             "JOIN exercises e ON e.id = p.exercise_id " +
             "WHERE p.completed AND p.user_id IN (" + users + ") AND p.date >= ? " +
+            "AND (e.deleted_at IS NULL OR " + localDate("e.deleted_at") + " > p.date) " +
             "GROUP BY p.user_id, p.date, e.workout_day_id " +
             "HAVING COUNT(DISTINCT p.exercise_id) >= (" +
             "  SELECT COUNT(*) FROM exercises planned " +
             "  WHERE planned.workout_day_id = e.workout_day_id " +
-            "  AND (planned.created_at AT TIME ZONE 'UTC')::date <= p.date)",
+            "  AND " + localDate("planned.created_at") + " <= p.date " +
+            "  AND (planned.deleted_at IS NULL OR " + localDate("planned.deleted_at") + " > p.date))",
             Rows.MAPPER, args.toArray());
+    }
+
+    /** Data de um horário do servidor no fuso do usuário (o ? recebe a diferença em minutos). */
+    private static String localDate(String column) {
+        return "((" + column + " AT TIME ZONE 'UTC') + make_interval(mins => ?))::date";
     }
 
     /**
@@ -259,6 +280,10 @@ public class RpcService {
     // ── Dieta ─────────────────────────────────────────────────────────────
 
     private List<Map<String, Object>> ensureMealRoutine(String userId) {
+        // Dois pedidos ao mesmo tempo (a tela carregando duas vezes) veriam "nenhuma
+        // rotina" e criariam as refeições padrão em dobro: um espera o outro terminar.
+        jdbc.queryForList("SELECT id FROM users WHERE id = ? FOR UPDATE", String.class, userId);
+
         Integer existing = jdbc.queryForObject(
             "SELECT COUNT(*) FROM meal_slots WHERE user_id = ?", Integer.class, userId);
         if (existing == null || existing == 0) {

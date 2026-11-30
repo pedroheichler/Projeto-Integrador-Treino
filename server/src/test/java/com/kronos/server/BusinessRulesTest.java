@@ -2,10 +2,12 @@ package com.kronos.server;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -78,6 +80,68 @@ class BusinessRulesTest extends ApiTestBase {
 
         assertEquals(Set.of("2026-11-10"), completedDays(bruno, ana));
         assertEquals(Set.of(), completedDays(estranho, ana));
+    }
+
+    /** Exercício criado numa data e hora escolhidas (o plano de treino tem história). */
+    private String newExerciseAt(User member, String dayId, String name, String createdAt) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        values.put("workout_day_id", dayId);
+        values.put("name", name);
+        values.put("sets", 3);
+        values.put("created_at", createdAt);
+        return (String) insert(member, "exercises", values).get("id");
+    }
+
+    @Test
+    void rn01_tirarExercicioDoPlanoNaoApagaOHistorico() {
+        User ana = newUser("Ana");
+        String squad = newSquad(ana, "Squad");
+        String monday = dayId(ana, squad, 0);
+        String supino = newExercise(ana, monday, "Supino");
+        markExercise(ana, supino, "2099-11-09", true);
+        logSet(ana, supino, "2099-11-09", 0, 80.0, 8, true);
+
+        // No dia 12 o Supino sai do plano e entra a Remada. A interface não apaga
+        // a linha: grava deleted_at, para o que já foi treinado continuar valendo.
+        Map<String, Object> archive = with(filter(query("exercises", "update"), "id", "eq", supino),
+            "values", Map.of("deleted_at", "2099-11-12T15:00:00Z"));
+        assertEquals(200, post("/query", ana.token, archive).status);
+        String remada = newExerciseAt(ana, monday, "Remada", "2099-11-12T15:00:00Z");
+
+        // O plano atual mostra só a Remada
+        List<Map<String, Object>> plan = post("/query", ana.token,
+            filter(filter(query("exercises", "select"), "workout_day_id", "eq", monday), "deleted_at", "is", null)).rows();
+        assertEquals(List.of(remada), plan.stream().map(row -> row.get("id")).collect(Collectors.toList()));
+
+        // O treino do dia 9 continua na sequência e o recorde do Supino continua lá
+        assertEquals(Set.of("2099-11-09"), completedDays(ana, ana));
+        Map<String, Object> record = rpc(ana, "exercise_personal_records", Map.of()).rows().get(0);
+        assertEquals(supino, record.get("exercise_id"));
+        assertEquals(80.0, ((Number) record.get("best_weight")).doubleValue());
+
+        // Depois do dia 12 o treino é só a Remada: o Supino não é mais exigido
+        markExercise(ana, remada, "2099-11-16", true);
+        assertEquals(Set.of("2099-11-09", "2099-11-16"), completedDays(ana, ana));
+    }
+
+    @Test
+    void rn01_usaADataLocalDoUsuarioParaSaberQuandoOExercicioEntrouNoPlano() {
+        User ana = newUser("Ana");
+        String squad = newSquad(ana, "Squad");
+        String monday = dayId(ana, squad, 0);
+        // Treino montado às 22h30 do dia 9 em Brasília: no relógio do servidor (UTC) já é dia 10
+        String supino = newExerciseAt(ana, monday, "Supino", "2099-03-10T01:30:00Z");
+        String crucifixo = newExerciseAt(ana, monday, "Crucifixo", "2099-03-10T01:30:00Z");
+        Map<String, Object> args = Map.of("p_user_ids", List.of(ana.id), "p_from", "2026-01-01", "p_tz_offset_minutes", -180);
+
+        // Só um dos dois exercícios feito naquela noite: o dia não conta
+        markExercise(ana, supino, "2099-03-09", true);
+        assertEquals(List.of(), rpc(ana, "completed_training_days", args).rows());
+
+        // Os dois feitos: conta, mesmo com o servidor achando que o treino nasceu no dia 10
+        markExercise(ana, crucifixo, "2099-03-09", true);
+        assertEquals(List.of("2099-03-09"), rpc(ana, "completed_training_days", args).rows().stream()
+            .map(row -> row.get("date")).collect(Collectors.toList()));
     }
 
     // ── RN02 ──────────────────────────────────────────────────────────────
@@ -200,6 +264,20 @@ class BusinessRulesTest extends ApiTestBase {
 
         // Sessão de outra pessoa não é encerrável
         assertEquals(404, rpc(newUser("Bruno"), "finish_workout_session", Map.of("p_session_id", session)).status);
+    }
+
+    @Test
+    void rotinaAlimentarNaoDuplicaQuandoATelaPedeDuasVezesAoMesmoTempo() {
+        User ana = newUser("Ana");
+
+        // A tela de Dieta pode pedir a rotina mais de uma vez enquanto carrega
+        List<CompletableFuture<Reply>> calls = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            calls.add(CompletableFuture.supplyAsync(() -> rpc(ana, "ensure_meal_routine", Map.of())));
+        }
+        for (CompletableFuture<Reply> call : calls) assertEquals(200, call.join().status);
+
+        assertEquals(6, select(ana, "meal_slots", "id").rows().size());
     }
 
     @Test
