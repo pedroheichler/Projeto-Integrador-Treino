@@ -29,7 +29,8 @@ vi.mock('./api', () => ({
   },
 }));
 
-import { collectWeekFacts, waterGoalFor } from './weeklyReport';
+import { collectWeekFacts } from './weeklyReport';
+import { effectiveWaterGoal } from './waterGoal';
 
 const has = (calls: Call[], method: string, ...args: unknown[]) =>
   calls.some(([m, a]) => m === method && JSON.stringify(a) === JSON.stringify(args));
@@ -39,19 +40,19 @@ beforeEach(() => {
   fake.answer = () => ({ data: [], error: null });
 });
 
-describe('waterGoalFor (RN03)', () => {
+describe('meta de água (RN03)', () => {
   it('a meta salva pelo usuário vem primeiro', () => {
-    expect(waterGoalFor(2500, 90)).toBe(2500);
+    expect(effectiveWaterGoal(2500, 90)).toBe(2500);
   });
 
   it('sem meta salva: 35 ml por kg, arredondado para 10 ml', () => {
-    expect(waterGoalFor(null, 90)).toBe(3150);
-    expect(waterGoalFor(undefined, 72.5)).toBe(2540);
+    expect(effectiveWaterGoal(null, 90)).toBe(3150);
+    expect(effectiveWaterGoal(undefined, 72.5)).toBe(2540);
   });
 
   it('sem meta e sem peso: 2000 ml', () => {
-    expect(waterGoalFor(null, null)).toBe(2000);
-    expect(waterGoalFor(null, 0)).toBe(2000);
+    expect(effectiveWaterGoal(null, null)).toBe(2000);
+    expect(effectiveWaterGoal(null, 0)).toBe(2000);
   });
 });
 

@@ -1,5 +1,6 @@
 import { api } from './api';
 import { callAI, type AITextBlock } from './anthropicProxy';
+import { effectiveWaterGoal } from './waterGoal';
 
 /**
  * Resumo semanal: junta treino, dieta, água e peso da última semana e pede
@@ -24,18 +25,6 @@ export interface WeekFacts {
   pesoAtual: number | null;
   pesoVariacao: number | null;
   cargasSubiram: string[];
-}
-
-/**
- * RN03: a mesma conta da tela de Hidratação — meta salva pelo usuário,
- * senão 35 ml × peso mais recente, senão 2000 ml.
- */
-export function waterGoalFor(manualGoalMl: number | null | undefined, latestWeightKg: number | null): number {
-  if (manualGoalMl != null) return manualGoalMl;
-  if (latestWeightKg != null && Number.isFinite(latestWeightKg) && latestWeightKg > 0) {
-    return Math.round((latestWeightKg * 35) / 10) * 10;
-  }
-  return 2000;
 }
 
 export async function collectWeekFacts(userId: string): Promise<WeekFacts> {
@@ -86,7 +75,8 @@ export async function collectWeekFacts(userId: string): Promise<WeekFacts> {
   const weights = (weight.data ?? []).map((r: any) => ({ date: r.date, w: Number(r.weight) }));
   const latestRow = ((latestWeight.data ?? []) as any[])[0];
   const pesoAtual = latestRow ? Number(latestRow.weight) : null;
-  const waterGoal = waterGoalFor(settings.data?.water_goal_ml, pesoAtual);
+  // RN03: a mesma conta da tela de Hidratação (services/waterGoal.ts)
+  const waterGoal = effectiveWaterGoal(settings.data?.water_goal_ml, pesoAtual);
   const diasComMetaAgua = Object.values(perDay).filter(ml => ml >= waterGoal).length;
   const pesoVariacao = weights.length >= 2 ? weights[weights.length - 1].w - weights[0].w : null;
 
