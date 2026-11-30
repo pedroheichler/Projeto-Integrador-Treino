@@ -7,7 +7,10 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -20,8 +23,16 @@ final class Rows {
         return UUID.randomUUID().toString();
     }
 
+    /** Mesmo formato do created_at do banco e do JavaScript (new Date().toISOString()) */
+    private static final DateTimeFormatter ISO_MILLIS =
+        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT).withZone(ZoneOffset.UTC);
+
     static String now() {
         return Instant.now().toString();
+    }
+
+    static String iso(Instant instant) {
+        return ISO_MILLIS.format(instant);
     }
 
     static JSONArray read(Cursor cursor) throws JSONException {

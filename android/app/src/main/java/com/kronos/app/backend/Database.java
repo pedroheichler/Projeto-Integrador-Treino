@@ -14,7 +14,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 public class Database extends SQLiteOpenHelper {
 
     private static final String NAME = "kronos.db";
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
 
     /** Valor padrão de created_at: agora, no mesmo formato do JavaScript */
     private static final String NOW = "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
@@ -41,10 +41,13 @@ public class Database extends SQLiteOpenHelper {
         "CREATE TABLE workout_days (" +
             "id TEXT PRIMARY KEY, squad_id TEXT NOT NULL, name TEXT NOT NULL, focus TEXT, " +
             "day_order INTEGER NOT NULL, created_at TEXT DEFAULT " + NOW + ")",
+        // deleted_at: exercício arquivado. Ele sai do plano, mas a linha fica
+        // para o histórico (séries, recordes e sequência) continuar valendo.
         "CREATE TABLE exercises (" +
             "id TEXT PRIMARY KEY, workout_day_id TEXT NOT NULL, name TEXT NOT NULL, " +
             "sets INTEGER NOT NULL DEFAULT 3, reps TEXT, rest TEXT, notes TEXT, " +
-            "completed BOOLEAN NOT NULL DEFAULT 0, created_at TEXT DEFAULT " + NOW + ")",
+            "completed BOOLEAN NOT NULL DEFAULT 0, created_at TEXT DEFAULT " + NOW + ", " +
+            "deleted_at TEXT)",
         "CREATE TABLE exercise_progress (" +
             "id TEXT PRIMARY KEY, exercise_id TEXT NOT NULL, user_id TEXT NOT NULL, date TEXT NOT NULL, " +
             "completed BOOLEAN NOT NULL DEFAULT 0, skipped BOOLEAN NOT NULL DEFAULT 0, " +
@@ -113,6 +116,7 @@ public class Database extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        // Primeira versão: ainda não há migrações
+        // v2: exercícios passam a ser arquivados em vez de apagados
+        if (oldVersion < 2) db.execSQL("ALTER TABLE exercises ADD COLUMN deleted_at TEXT");
     }
 }

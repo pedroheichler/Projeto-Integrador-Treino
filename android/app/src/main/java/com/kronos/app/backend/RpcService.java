@@ -60,7 +60,8 @@ public class RpcService {
             case "remove_squad_member":
                 return removeSquadMember(userId, args.optString("p_squad_id"), args.optString("p_user_id"));
             case "completed_training_days":
-                return completedTrainingDays(userId, args.optJSONArray("p_user_ids"), args.optString("p_from"));
+                return completedTrainingDays(userId, args.optJSONArray("p_user_ids"), args.optString("p_from"),
+                    tzOffsetMinutes(args.opt("p_tz_offset_minutes")));
             case "exercise_personal_records":
                 return personalRecords(userId);
             case "ensure_meal_routine":
@@ -131,9 +132,18 @@ public class RpcService {
             squadId = c.getString(0);
         }
 
-        write(w -> w.execSQL(
-            "INSERT OR IGNORE INTO squad_members (id, squad_id, user_id, role) VALUES (?, ?, ?, 'member')",
-            new Object[]{Rows.newId(), squadId, userId}));
+        write(w -> {
+            // Squad que ficou sem admin (todos saíram): quem volta assume como admin
+            boolean hasAdmin;
+            try (Cursor c = w.rawQuery(
+                    "SELECT 1 FROM squad_members WHERE squad_id = ? AND role = 'admin' LIMIT 1",
+                    new String[]{squadId})) {
+                hasAdmin = c.moveToFirst();
+            }
+            w.execSQL(
+                "INSERT OR IGNORE INTO squad_members (id, squad_id, user_id, role) VALUES (?, ?, ?, ?)",
+                new Object[]{Rows.newId(), squadId, userId, hasAdmin ? "member" : "admin"});
+        });
         return squadId;
     }
 
@@ -190,13 +200,33 @@ public class RpcService {
 
     // ── Sequência e recordes ──────────────────────────────────────────────
 
+    /** Maior diferença possível para o UTC: de -12h a +14h */
+    private static final int MAX_TZ_OFFSET_MINUTES = 14 * 60;
+
+    /**
+     * Minutos a somar ao UTC para chegar na hora local do usuário (-180 em
+     * Brasília). Sem o argumento, ou com um valor inválido, vale 0 (UTC).
+     */
+    static int tzOffsetMinutes(Object raw) {
+        if (!(raw instanceof Number)) return 0;
+        double minutes = ((Number) raw).doubleValue();
+        if (Double.isNaN(minutes) || Double.isInfinite(minutes)) return 0;
+        return (int) Math.max(-MAX_TZ_OFFSET_MINUTES, Math.min(MAX_TZ_OFFSET_MINUTES, minutes));
+    }
+
     /**
      * RN01: dias em que o treino foi concluído por inteiro. Um dia só conta
-     * quando todos os exercícios do treino feito naquela data estão marcados
-     * como concluídos; exercícios criados depois da data não entram na conta.
+     * quando todos os exercícios que faziam parte do treino naquela data
+     * estão marcados como concluídos.
+     *
+     * Um exercício faz parte do treino na data d quando foi criado até d e
+     * não tinha sido arquivado até d (deleted_at). As duas datas são lidas na
+     * hora local do usuário: created_at e deleted_at ficam em UTC, e sem o
+     * ajuste um exercício criado às 21h30 em Brasília contaria só no dia seguinte.
+     *
      * Devolve os dias do próprio usuário e de quem divide um squad com ele.
      */
-    private JSONArray completedTrainingDays(String userId, JSONArray userIds, String from)
+    private JSONArray completedTrainingDays(String userId, JSONArray userIds, String from, int tzOffsetMinutes)
             throws JSONException {
         Set<String> allowed = new HashSet<>();
         allowed.add(userId);
@@ -220,15 +250,42 @@ public class RpcService {
 
         String users = Rows.placeholders(args.size());
         args.add(from == null || from.isEmpty() ? "0000-01-01" : from);
+
+        // Modificador do SQLite que leva o horário UTC para a hora local, ex: "-180 minutes"
+        String toLocal = (tzOffsetMinutes < 0 ? "" : "+") + tzOffsetMinutes + " minutes";
+        for (int i = 0; i < 3; i++) args.add(toLocal);
+
+        // Conta a conclusão de todo exercício que ainda não tinha sido
+        // arquivado naquela data. O total exigido é o de exercícios do mesmo
+        // dia de treino que faziam parte dele naquela data (já criados e
+        // ainda não arquivados).
         return query(
             "SELECT DISTINCT p.user_id, p.date FROM exercise_progress p " +
             "JOIN exercises e ON e.id = p.exercise_id " +
             "WHERE p.completed = 1 AND p.user_id IN (" + users + ") AND p.date >= ? " +
+            "AND " + notArchivedOn("e") + " " +
             "GROUP BY p.user_id, p.date, e.workout_day_id " +
             "HAVING COUNT(DISTINCT p.exercise_id) >= (" +
             "  SELECT COUNT(*) FROM exercises planned " +
-            "  WHERE planned.workout_day_id = e.workout_day_id AND substr(planned.created_at, 1, 10) <= p.date)",
+            "  WHERE planned.workout_day_id = e.workout_day_id " +
+            "  AND " + localDate("planned.created_at") + " <= p.date " +
+            "  AND " + notArchivedOn("planned") + ")",
             args.toArray(new String[0]));
+    }
+
+    /**
+     * Data local de um horário guardado em UTC, com um parâmetro (o
+     * modificador de fuso). created_at e deleted_at são texto
+     * "YYYY-MM-DDTHH:MM:SS.sssZ": os 19 primeiros caracteres são um horário
+     * que o date() do SQLite entende em qualquer versão.
+     */
+    private static String localDate(String column) {
+        return "date(substr(" + column + ", 1, 19), ?)";
+    }
+
+    /** "O exercício ainda não tinha sido arquivado em p.date", com um parâmetro (o modificador de fuso). */
+    private static String notArchivedOn(String exercise) {
+        return "(" + exercise + ".deleted_at IS NULL OR " + localDate(exercise + ".deleted_at") + " > p.date)";
     }
 
     /**
