@@ -48,7 +48,7 @@ import {
   iniciarSincronizacaoAutomatica,
   type EstadoFila,
 } from './services/offlineQueue';
-import type { WorkoutExercise } from './services/gemini';
+import type { WorkoutExercise } from './services/workoutChat';
 import type { Session } from './services/api';
 
 const Settings = lazy(() => import('./components/Settings').then(module => ({ default: module.Settings })));

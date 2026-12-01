@@ -7,7 +7,7 @@ import {
   type ChatMessage,
   type WorkoutExercise,
   type WorkoutCreatedEvent,
-} from '../services/gemini';
+} from '../services/workoutChat';
 
 interface WorkoutCard {
   dayName: string;
