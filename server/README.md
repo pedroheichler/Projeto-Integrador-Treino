@@ -96,6 +96,8 @@ Sobe o PostgreSQL e o servidor na porta 8080. Para ligar a IA, defina também `A
 3. Defina `DATABASE_URL` (a hospedagem costuma oferecer esse valor pronto) e, se quiser a IA, `ANTHROPIC_API_KEY`.
 4. Confira em `https://seu-endereco/api/health`: a resposta deve ser `{"data":"ok"}`.
 
+No Render, os passos 1 a 3 podem ser feitos de uma vez: o arquivo `render.yaml`, na raiz do repositório, descreve o banco e o serviço. No painel, escolha **New > Blueprint**, aponte para o repositório e informe a `ANTHROPIC_API_KEY` quando o Render pedir.
+
 ## Ligar o app ao servidor
 
 Na raiz do projeto, crie o arquivo `.env.android` (ele não vai para o repositório):
