@@ -78,6 +78,7 @@ Em `docs/roteiro-de-testes.md`: testes automatizados (125 no total: 44 do servid
 
 Limitações identificadas:
 
+- O servidor usa o plano gratuito do Render: dorme após 15 minutos sem uso e o banco expira 30 dias depois de criado (31/12/2026).
 - No modo local, os squads só funcionam entre contas do mesmo aparelho e a IA fica desligada.
 - No modo local, a API interna não separa os dados de contas diferentes do mesmo aparelho (defeito D23 do relatório de testes).
 - As telas de treino estão concentradas em um único arquivo (`src/App.tsx`), o que dificulta a manutenção.
@@ -109,14 +110,14 @@ O próprio aplicativo também usa inteligência artificial como funcionalidade (
 
 - **Instalação do aplicativo:** copiar o arquivo APK para o celular e abrir; o Android pede para permitir a instalação de fontes desconhecidas.
 - **Geração do APK:** `npm install` na raiz e `gradlew assembleDebug` na pasta `android/`. Detalhes em `README.md` e `android/README.md`.
-- **Servidor:** execução local, variáveis de ambiente e hospedagem em `server/README.md`.
+- **Servidor:** hospedado no Render, em `https://kronos-server.onrender.com` (verificação em `/api/health`). No plano gratuito ele dorme após 15 minutos sem uso, e o primeiro acesso pode levar um minuto ou mais. Execução local, variáveis de ambiente e hospedagem em `server/README.md`.
 - **Administração:** as tabelas do servidor são criadas pelas migrações na primeira execução; a chave da IA é definida pela variável `ANTHROPIC_API_KEY`.
 
 Credenciais de teste por perfil:
 
 | Perfil | E-mail | Senha |
 |---|---|---|
-| Administrador do squad | [a criar no servidor hospedado] | |
-| Membro do squad | [a criar no servidor hospedado] | |
+| Administrador do squad | `admin@kronos.example` | [incluir só no PDF: o repositório é público] |
+| Membro do squad | `membro@kronos.example` | [incluir só no PDF: o repositório é público] |
 
-No modo local não há contas prontas: cada aparelho começa vazio e a conta é criada na primeira abertura.
+O APK da entrega está ligado ao servidor. Em um APK gerado no modo local não há contas prontas: cada aparelho começa vazio e a conta é criada na primeira abertura.

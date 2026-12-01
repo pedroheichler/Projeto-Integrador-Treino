@@ -56,7 +56,7 @@ Todos os testes passaram na última execução, em 30/11/2026.
 | CT32 | IA desligada no modo local | Abrir a aba IA sem servidor | Aviso de que a IA funciona com o app ligado ao servidor | Conforme esperado | |
 | CT33 | Kronos IA — montar treino (R7) | Com o servidor, pedir um treino para um dia | Treino gravado no dia e cartão "treino adicionado" | Conforme esperado com a API simulada; pendente com a chave real | |
 | CT34 | RN05 | Com o servidor, pedir ajuste de carga de um exercício com menos de 3 execuções | A IA não sugere ajuste de carga para ele | Verificado por testes automatizados; pendente com a chave real | |
-| CT35 | Squad entre aparelhos (R6) | Com o servidor, entrar no mesmo squad em dois celulares | Os dois veem o mesmo plano e os membros | Pendente: depende do servidor hospedado | |
+| CT35 | Squad entre aparelhos (R6) | Com o servidor, entrar no mesmo squad em dois celulares | Os dois veem o mesmo plano e os membros | Conforme esperado em 01/12/2026, no servidor hospedado, com as duas contas em janelas separadas do navegador; pendente em dois aparelhos | |
 | CT36 | Registro sem conexão (R5 e R6) | Com o servidor, desligar a internet, marcar séries e religar | Aviso de pendências; os registros sobem quando a rede volta | Verificado por testes automatizados; pendente no aparelho | |
 | CT37 | Atualização do app | Instalar a versão nova sobre a anterior, com dados | Os dados continuam; o banco é atualizado para a versão 2 | Conforme esperado (banco criado na versão 1 e aberto na 2) | |
 
