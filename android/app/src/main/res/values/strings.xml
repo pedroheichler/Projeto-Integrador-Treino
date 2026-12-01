@@ -1,4 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Kronos</string>
+
+    <!-- Notificação do fim do descanso -->
+    <string name="canal_descanso">Descanso entre séries</string>
+    <string name="canal_descanso_descricao">Avisa quando o descanso entre as séries termina</string>
+    <string name="descanso_acabou">Descanso acabou</string>
+    <string name="hora_da_proxima_serie">Hora da próxima série</string>
+
+    <!-- Título da escolha entre câmera e galeria -->
+    <string name="escolher_foto">Escolher foto</string>
 </resources>

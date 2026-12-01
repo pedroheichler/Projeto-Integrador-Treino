@@ -4,6 +4,18 @@
     <!-- Backend local (127.0.0.1) e fontes do Google -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Notificação do fim do descanso entre as séries (RestNotifier) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
+      O descanso é um cronômetro: o aviso precisa sair na hora certa. No
+      Android 12 a permissão é a SCHEDULE_EXACT_ALARM; a partir do 13 existe a
+      USE_EXACT_ALARM, própria para alarmes e cronômetros.
+    -->
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
     <application
         android:name=".KronosApplication"
         android:allowBackup="true"
@@ -23,5 +35,21 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Dispara no fim do descanso, mesmo com o app em segundo plano -->
+        <receiver
+            android:name=".RestAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Arquivo em que a câmera grava a foto tirada pelos campos de foto (PhotoPicker) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fotos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 </manifest>
