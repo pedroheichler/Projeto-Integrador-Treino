@@ -63,10 +63,21 @@ Sem o arquivo `.env.android`, o app usa o modo local e nenhuma variável é nece
 ## Testes
 
 ```bash
-npm run lint                   # checagem de tipos da interface
-npm test                       # 48 testes da interface: fila offline, marcação de séries, dieta e IA
-cd server && ./gradlew test    # 44 testes do servidor, incluindo as regras RN01 a RN05
+npm run lint                                  # checagem de tipos da interface
+npm test                                      # 61 testes da interface: fila offline, séries, descanso, dieta e IA
+cd server && ./gradlew test                   # 44 testes do servidor, incluindo as regras RN01 a RN05
+cd android && ./gradlew testDebugUnitTest     # 20 testes do app: câmera, notificação e ligação com a interface
 ```
+
+## Recursos do aparelho
+
+| Recurso | Onde é usado | Código |
+|---|---|---|
+| Notificação | Avisa o fim do descanso entre as séries, mesmo com o app em segundo plano ou a tela apagada | `RestNotifier`, `RestAlarmReceiver`, `NativeBridge` |
+| Câmera | Foto de perfil, foto do squad e foto da refeição para a IA | `PhotoPicker` |
+| Arquivos | Escolha de foto da galeria; as fotos enviadas ficam na área de arquivos do app | `PhotoPicker`, `ApiServer` |
+
+O app não declara a permissão de câmera: a foto é tirada pelo aplicativo de câmera do aparelho e gravada num arquivo do próprio app. A permissão de notificação é pedida no primeiro descanso (Android 13 ou mais recente).
 
 ## Regras de negócio
 
