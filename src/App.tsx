@@ -40,6 +40,14 @@ import {
 } from './services/exerciseCatalog';
 import { ExerciseNameInput } from './components/ExerciseNameInput';
 import { dayDoneThisWeek, doneInPlan, setMarks } from './services/workoutProgress';
+import {
+  cancelRestEndNotification,
+  remainingSeconds,
+  scheduleRestEndNotification,
+  showRestEndInBrowser,
+  startRestTimer,
+  type RestTimer,
+} from './services/restTimer';
 import { collectWeekFacts, generateWeeklyReport } from './services/weeklyReport';
 import {
   enfileirar,
@@ -320,7 +328,7 @@ export default function App() {
 
   // ── Features: set tracking, rest timer, per-set loads, PR ───────────────────
   const [setProgress, setSetProgress] = useState<Record<string, boolean[]>>({});
-  const [restTimer, setRestTimer] = useState<{ exerciseId: string; remaining: number; total: number } | null>(null);
+  const [restTimer, setRestTimer] = useState<RestTimer | null>(null);
   // Cargas por série do dia. Ficam no banco (tabela set_logs) para não sumirem
   // ao trocar de aparelho ou limpar o cache.
   const [setLoadData, setSetLoadData] = useState<Record<string, Array<{ weight: string; reps: string; rpe: string }>>>({});
@@ -793,22 +801,19 @@ useEffect(() => {
     });
   }, [squad.weeklyPlan]);
 
-  // Rest timer countdown + notificação ao zerar
+  // Contagem do descanso na tela. O tempo que falta vem do relógio: com o app
+  // em segundo plano a contagem para, e ao voltar ela precisa estar certa.
+  // No app Android quem avisa o fim é a notificação nativa agendada em
+  // startRest; aqui o aviso só sai no navegador.
   useEffect(() => {
     if (!restTimer) return;
     if (restTimer.remaining <= 0) {
       setRestTimer(null);
-      if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('Descanso acabou! 💪', {
-          body: 'Hora da próxima série',
-          icon: `${import.meta.env.BASE_URL}kronos-icon.png`,
-          silent: false,
-        });
-      }
+      showRestEndInBrowser();
       return;
     }
     const id = setTimeout(() => {
-      setRestTimer(prev => prev ? { ...prev, remaining: prev.remaining - 1 } : null);
+      setRestTimer(prev => prev ? { ...prev, remaining: remainingSeconds(prev.endsAt) } : null);
     }, 1000);
     return () => clearTimeout(id);
   }, [restTimer]);
@@ -976,6 +981,20 @@ useEffect(() => {
       setSquadId(await createPersonalWorkspace());
       setIsPersonal(true);
     }
+  };
+
+  const startRest = (exerciseId: string, seconds: number) => {
+    setRestTimer(startRestTimer(exerciseId, seconds));
+    scheduleRestEndNotification(seconds);
+  };
+
+  // Encerra o descanso antes da hora (e a notificação agendada). Com uma lista
+  // de exercícios, só encerra se o descanso em andamento for de um deles.
+  const stopRest = (exerciseIds?: string[]) => {
+    if (!restTimer) return;
+    if (exerciseIds && !exerciseIds.includes(restTimer.exerciseId)) return;
+    cancelRestEndNotification();
+    setRestTimer(null);
   };
 
   const openEditor = (dayId: string, exercise: Exercise, isNew = false) => {
@@ -1250,7 +1269,7 @@ useEffect(() => {
         for (const id of ids) s.delete(id);
         return s;
       });
-      setRestTimer(prev => (prev && ids.includes(prev.exerciseId) ? null : prev));
+      stopRest(ids);
     }
     setSquad(prev => ({
       ...prev,
@@ -1281,7 +1300,7 @@ useEffect(() => {
 
     if (updated[setIndex]) {
       const secs = parseRestSeconds(exercise.rest);
-      if (secs > 0) setRestTimer({ exerciseId: exercise.id, remaining: secs, total: secs });
+      if (secs > 0) startRest(exercise.id, secs);
 
       // Recorde (RN02): a série concluída supera a maior carga já registrada,
       // ou repete a carga com mais repetições
@@ -1295,7 +1314,7 @@ useEffect(() => {
         setTimeout(() => setPrIds(prev => { const s = new Set(prev); s.delete(exercise.id); return s; }), 6000);
       }
     } else {
-      setRestTimer(prev => prev?.exerciseId === exercise.id ? null : prev);
+      stopRest([exercise.id]);
     }
   };
 
@@ -1314,7 +1333,7 @@ useEffect(() => {
     });
 
     if (target !== exercise.completed) toggleExercise(dayId, exercise.id);
-    if (!target) setRestTimer(prev => (prev?.exerciseId === exercise.id ? null : prev));
+    if (!target) stopRest([exercise.id]);
   };
 
   const handleLoadChange = (exerciseId: string, setIndex: number, field: 'weight' | 'reps' | 'rpe', val: string) => {
@@ -2652,7 +2671,7 @@ useEffect(() => {
                 </div>
 
                 <button
-                  onClick={() => setRestTimer(null)}
+                  onClick={() => stopRest()}
                   className="flex-none bg-[var(--bg)] border border-[var(--border-strong)] rounded-lg px-3.5 py-2.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--text-3)] transition-colors"
                 >
                   Pular
