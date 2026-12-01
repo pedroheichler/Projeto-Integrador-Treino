@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Copy, LogOut, RefreshCw, Ban, UserMinus } from 'lucide-react';
 import { api, API_URL } from '../services/api';
+import { MAX_UPLOAD_BYTES, reducedAsFile } from '../services/images';
 import { Squad } from '../types';
 import type { Session } from '../services/api';
 
@@ -118,7 +119,6 @@ function SquadSetup({ onComplete }: { onComplete: () => void }) {
   );
 }
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 // Endereço público de um arquivo enviado ao backend
@@ -126,10 +126,21 @@ function publicUrl(bucket: string, path: string) {
   return `${API_URL}/files/${bucket}/${path}`;
 }
 
-function validateImage(file: File): string | null {
-  if (!ALLOWED_IMAGE_TYPES.has(file.type)) return 'Use uma imagem JPG, PNG ou WebP.';
-  if (file.size > MAX_IMAGE_BYTES) return 'A imagem deve ter no máximo 5 MB.';
-  return null;
+/**
+ * Confere a foto escolhida e devolve o arquivo que vai ser enviado. A foto
+ * tirada na câmera do celular costuma passar de 5 MB: em vez de recusar, ela
+ * é reduzida (a foto de perfil aparece pequena na tela).
+ */
+async function prepareImage(file: File): Promise<{ file: File } | { error: string }> {
+  if (!ALLOWED_IMAGE_TYPES.has(file.type)) return { error: 'Use uma imagem JPG, PNG ou WebP.' };
+  if (file.size <= MAX_UPLOAD_BYTES) return { file };
+  try {
+    const reduced = await reducedAsFile(file, 1280, 0.85);
+    if (reduced.size <= MAX_UPLOAD_BYTES) return { file: reduced };
+  } catch (err) {
+    console.error('Erro ao reduzir a imagem:', err);
+  }
+  return { error: 'A imagem deve ter no máximo 5 MB.' };
 }
 
 export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onSquadUpdate, onInviteCodeChange, onMemberRemoved, onProfileUpdate, onLeaveSquad, onSquadJoined }: SettingsProps) {
@@ -190,12 +201,16 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
       });
   }, [session.user.id]);
 
-  const uploadAvatar = async (file: File) => {
-    const validationError = validateImage(file);
-    setAvatarUploadError(validationError ?? '');
-    if (validationError) return;
-
+  const uploadAvatar = async (chosen: File) => {
+    setAvatarUploadError('');
     setAvatarUploading(true);
+    const prepared = await prepareImage(chosen);
+    if ('error' in prepared) {
+      setAvatarUploadError(prepared.error);
+      setAvatarUploading(false);
+      return;
+    }
+    const { file } = prepared;
     const path = `${session.user.id}/avatar`;
     const { error } = await api.storage
       .from('avatars')
@@ -224,12 +239,16 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
     onProfileUpdate(savedNameRef.current, url);
   };
 
-  const uploadSquadIcon = async (file: File) => {
-    const validationError = validateImage(file);
-    setSquadIconUploadError(validationError ?? '');
-    if (validationError) return;
-
+  const uploadSquadIcon = async (chosen: File) => {
+    setSquadIconUploadError('');
     setSquadIconUploading(true);
+    const prepared = await prepareImage(chosen);
+    if ('error' in prepared) {
+      setSquadIconUploadError(prepared.error);
+      setSquadIconUploading(false);
+      return;
+    }
+    const { file } = prepared;
     const path = `${squad.id}/icon`;
     const { error } = await api.storage
       .from('squad-icons')

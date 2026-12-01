@@ -1,4 +1,5 @@
 import { callAI, type AITextBlock } from './anthropicProxy';
+import { reducedAsBase64 } from './images';
 
 /** O que foi enviado para análise: muda o texto de alguns erros */
 export type FoodInputKind = 'photo' | 'text';
@@ -48,31 +49,8 @@ export interface FoodAnalysis {
 }
 
 // Comprime a imagem para reduzir tokens/custo (máx 1024px, JPEG 80%)
-export function compressImage(file: File): Promise<{ base64: string; mediaType: 'image/jpeg' }> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    const url = URL.createObjectURL(file);
-    img.onload = () => {
-      URL.revokeObjectURL(url);
-      const MAX = 1024;
-      let { width, height } = img;
-      if (width > MAX || height > MAX) {
-        const scale = MAX / Math.max(width, height);
-        width = Math.round(width * scale);
-        height = Math.round(height * scale);
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) { reject(new Error('Canvas não suportado')); return; }
-      ctx.drawImage(img, 0, 0, width, height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
-      resolve({ base64: dataUrl.split(',')[1], mediaType: 'image/jpeg' });
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Não foi possível ler a imagem')); };
-    img.src = url;
-  });
+export async function compressImage(file: File): Promise<{ base64: string; mediaType: 'image/jpeg' }> {
+  return { base64: await reducedAsBase64(file, 1024, 0.8), mediaType: 'image/jpeg' };
 }
 
 const OUTPUT_FORMAT = `Responda APENAS com JSON válido, sem markdown, neste formato exato:
