@@ -1,6 +1,6 @@
 # Relatório técnico final — rascunho
 
-Rascunho do relatório da N2, na ordem do Apêndice A.2 do documento norteador. O que está escrito aqui foi conferido no repositório em 30/11/2026. Os trechos entre colchetes dependem da equipe e precisam ser preenchidos antes de gerar o PDF (`PI2026-2_Kronos_N2.pdf`).
+Rascunho do relatório da N2, na ordem do Apêndice A.2 do documento norteador. O que está escrito aqui foi conferido no repositório e no servidor hospedado em 02/12/2026. Os trechos entre colchetes dependem da equipe e precisam ser preenchidos antes de gerar o PDF (`PI2026-2_Kronos_N2.pdf`).
 
 ## 1. Atualização do documento de projeto e alterações de escopo
 
@@ -10,7 +10,7 @@ Alterações de escopo desde a N1:
 
 | Alteração | Motivo |
 |---|---|
-| A proposta inicial de Flutter com Firebase foi substituída por um aplicativo Android em Java, com a interface em React e TypeScript dentro de uma WebView e um backend Java embutido | [Justificativa da equipe: a decisão foi tomada antes da N1 e está na seção 8 do documento de projeto] |
+| A proposta inicial de Flutter com Firebase foi substituída por um aplicativo Android em Java, com a interface em React e TypeScript dentro de uma WebView e um backend Java embutido | [Rascunho, a confirmar pela equipe com o motivo real da decisão:] A interface já existia como aplicação web em React e TypeScript. Empacotá-la em um aplicativo Android nativo em Java permitiu reaproveitá-la sem reescrever as telas, e o código nativo cuida do que depende do aparelho: câmera, notificações, armazenamento e funcionamento sem internet pelo backend embutido. O resultado é um APK instalável, como exige a seção 4 do documento norteador, e não uma página web sem empacotamento |
 | Inclusão do servidor em Spring Boot com PostgreSQL, com a mesma API do backend embutido | Atender à persistência remota (R6) e permitir squads entre aparelhos e a IA |
 | O Kronos IA passou a rodar pelo servidor, com a API da Anthropic | A chave de acesso não pode ficar dentro do aplicativo (RNF04) |
 | Inclusão de uma base de 873 exercícios em português (domínio público, CC0) | Sugerir nomes, mostrar como executar cada exercício e classificar o volume por grupo muscular |
@@ -30,7 +30,7 @@ O mapeamento completo, com a localização no código, está em `docs/conformida
 | RF04 Progresso semanal | Implementado | Aba Progresso |
 | RF05 Hidratação com meta e histórico de 7 dias | Implementado | RN03 |
 | RF06 Refeições dentro de uma rotina alimentar | Implementado | Com favoritos e cópia do dia anterior |
-| RF07 Kronos IA | Implementado no servidor | Só funciona com o aplicativo ligado ao servidor |
+| RF07 Kronos IA | Implementado no servidor | Só funciona com o aplicativo ligado ao servidor; as conversas ficam guardadas e podem ser reabertas |
 | RF08 Squads com convite por código | Implementado | RN04 |
 | RF09 Metas pessoais (água, calorias e proteína) | Implementado | |
 | RF10 Tema claro e escuro | Implementado | |
@@ -38,7 +38,17 @@ O mapeamento completo, com a localização no código, está em `docs/conformida
 
 ## 3. Telas e fluxos principais
 
-[Inserir uma captura de cada tela, tirada no aparelho.]
+As capturas abaixo foram feitas em 02/12/2026 com o aplicativo ligado ao servidor hospedado, numa janela do tamanho de um celular (412 × 915 pixels), usando as contas de teste da seção 9. [Se a equipe tirar as capturas no aparelho físico, substituir estas.]
+
+| | |
+|---|---|
+| ![Login](capturas/01-login.png) Figura 1 — Login | ![Cadastro](capturas/02-cadastro.png) Figura 2 — Cadastro |
+| ![Treino — Hoje](capturas/03-treino-hoje.png) Figura 3 — Treino, aba Hoje | ![Treino — Semana](capturas/04-treino-semana.png) Figura 4 — Treino, aba Semana |
+| ![Novo exercício](capturas/05-novo-exercicio-busca.png) Figura 5 — Inclusão de exercício com busca na base | ![Treino — Progresso](capturas/06-treino-progresso.png) Figura 6 — Treino, aba Progresso |
+| ![Dieta — Hidratação](capturas/07-dieta-hidratacao.png) Figura 7 — Dieta, Hidratação | ![Dieta — Refeições](capturas/08-dieta-refeicoes.png) Figura 8 — Dieta, Refeições |
+| ![Dieta — Corpo](capturas/09-dieta-corpo.png) Figura 9 — Dieta, Corpo | ![Kronos IA](capturas/10-ia-inicio.png) Figura 10 — Kronos IA |
+| ![Conversa com a IA](capturas/11-ia-conversa.png) Figura 11 — Conversa com o Kronos IA | ![Histórico de conversas](capturas/12-ia-historico.png) Figura 12 — Histórico de conversas |
+| ![Configurações do administrador](capturas/13-configuracoes-admin.png) Figura 13 — Equipe vista pelo administrador: código de convite e remoção de membros | ![Configurações do membro](capturas/14-configuracoes-membro.png) Figura 14 — Equipe vista pelo membro, sem os controles de administrador (RN04) |
 
 | Tela | O que o usuário faz |
 |---|---|
@@ -49,7 +59,7 @@ O mapeamento completo, com a localização no código, está em `docs/conformida
 | Dieta — Hidratação | Registra água e acompanha a meta do dia e os últimos 7 dias |
 | Dieta — Refeições | Registra refeições na rotina alimentar e acompanha calorias e macronutrientes |
 | Dieta — Corpo | Registra peso e medidas e vê a tendência |
-| Kronos IA | Pede um treino ou um ajuste em linguagem natural |
+| Kronos IA | Pede um treino ou um ajuste em linguagem natural e reabre conversas anteriores |
 | Configurações | Edita perfil e foto, cria ou entra em squad, gerencia convite e membros, sai da conta |
 
 Fluxo principal: o usuário entra, monta o plano na aba Semana (ou pede ao Kronos IA), executa o treino na aba Hoje marcando as séries e acompanha a evolução na aba Progresso.
@@ -72,7 +82,7 @@ Em `docs/roteiro-de-testes.md`: testes automatizados (137 no total: 48 do servid
 
 ## 6. Sessões de usabilidade
 
-[A preencher pela equipe, com base na tabela do fim de `docs/roteiro-de-testes.md`: quem participou, o que foi observado e quais ajustes foram feitos.]
+[A preencher pela equipe depois das 5 sessões, seguindo `docs/roteiro-usabilidade.md`: quem participou (perfil, sem dados pessoais), taxa de conclusão de cada tarefa, nota média de facilidade, principais problemas observados e os ajustes feitos por causa deles.]
 
 ## 7. Limitações e evolução
 
@@ -108,7 +118,12 @@ O próprio aplicativo também usa inteligência artificial como funcionalidade (
 
 ## 9. Instalação, execução e administração
 
-- **Instalação do aplicativo:** copiar o arquivo APK para o celular e abrir; o Android pede para permitir a instalação de fontes desconhecidas.
+- **Instalação do aplicativo (Android 8 ou mais recente):**
+  1. Copiar o arquivo `Kronos-1.0.0.apk` para o celular (por cabo, Google Drive ou WhatsApp, enviado como documento).
+  2. Abrir o arquivo. O Android pede para permitir a instalação de fontes desconhecidas para o aplicativo usado para abrir o APK; é preciso permitir.
+  3. Se o Play Protect avisar que o aplicativo não foi verificado, tocar em "Instalar mesmo assim": o pacote não está publicado em loja.
+  4. Abrir o Kronos e entrar com uma das contas abaixo ou criar uma conta nova. O primeiro acesso depois de um tempo parado pode levar até 2 minutos (ver "Servidor").
+  5. No Android 13 ou mais recente, aceitar a permissão de notificações quando ela aparecer, para receber o aviso do fim do descanso.
 - **Geração do APK:** `npm install` na raiz e `gradlew assembleDebug` na pasta `android/`. Detalhes em `README.md` e `android/README.md`.
 - **Servidor:** hospedado no Render, em `https://kronos-server.onrender.com` (verificação em `/api/health`). No plano gratuito ele dorme após 15 minutos sem uso, e o primeiro acesso pode levar um minuto ou mais. Execução local, variáveis de ambiente e hospedagem em `server/README.md`.
 - **Administração:** as tabelas do servidor são criadas pelas migrações na primeira execução; a chave da IA é definida pela variável `ANTHROPIC_API_KEY`.
