@@ -68,7 +68,7 @@ A descrição completa e o esquema da Figura 2 estão em `docs/atualizacao-do-do
 
 ## 5. Relatório de testes
 
-Em `docs/roteiro-de-testes.md`: testes automatizados (126 no total: 45 do servidor, 61 da interface e 20 do aplicativo Android), roteiro de testes funcionais com resultado esperado e obtido e registro de 24 defeitos, com severidade e correção.
+Em `docs/roteiro-de-testes.md`: testes automatizados (126 no total: 45 do servidor, 61 da interface e 20 do aplicativo Android), roteiro de testes funcionais com resultado esperado e obtido e registro de 25 defeitos, com severidade e correção.
 
 ## 6. Sessões de usabilidade
 

@@ -90,6 +90,7 @@ Severidade: **Alta** impede um fluxo principal ou causa perda de dados; **Média
 | D22 | Aviso do topo e cronômetro ilegíveis no tema claro | Baixa | Corrigido | Commit `e617ce7` |
 | D23 | No modo local, contas diferentes do mesmo aparelho conseguem ler dados umas das outras pela API interna | Baixa | Não corrigido | As telas do aplicativo não fazem essa consulta e o aparelho é pessoal. No servidor, toda consulta é restrita por `AccessRules`. Registrado como limitação |
 | D24 | No Kronos IA, o treino gravado traz só o primeiro exercício, embora o texto da resposta descreva todos (3 de 3 tentativas com a API real) | Alta | Corrigido | A ferramenta é estrita e os campos do exercício iam fora da ordem de `required` (`Map.of` não guarda ordem); com isso a API devolvia só o primeiro item. Os campos agora saem em ordem fixa e o teste `camposDoExercicioVaoNaOrdemDoRequired` confere. Commit `b14b209` |
+| D25 | No Kronos IA, pedir um treino logo depois de entrar, antes de o plano carregar, terminava com "Não encontrei o dia no seu plano", embora o dia existisse | Média | Corrigido | O chat usava a função de gravar do momento do envio, com o plano ainda vazio; agora usa a da tela atual. Reproduzido e conferido no navegador, com o servidor hospedado. Commit `e0ddb33` |
 
 ## 4. Sessões de usabilidade
 
