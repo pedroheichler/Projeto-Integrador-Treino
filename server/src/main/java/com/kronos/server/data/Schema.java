@@ -25,7 +25,7 @@ public class Schema {
         "profiles", "squads", "squad_members", "workout_days", "exercises",
         "exercise_progress", "set_logs", "workout_sessions", "tracked_exercises",
         "exercise_loads", "water_intake", "diet_settings", "meal_slots", "meals",
-        "favorite_meals", "body_weight", "body_measurements"
+        "favorite_meals", "body_weight", "body_measurements", "ai_conversations", "ai_messages"
     );
 
     public enum Kind { TEXT, INT, LONG, DOUBLE, BOOL, DATE, TIMESTAMP }
