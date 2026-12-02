@@ -294,16 +294,21 @@ public class AiService {
 
     /** Ferramenta que a IA chama para gravar o treino de um dia no app. */
     private static Tool createWorkoutDayTool() {
-        Map<String, Object> exercise = Map.of(
-            "type", "object",
-            "properties", Map.of(
-                "name", Map.of("type", "string", "description", "Nome do exercício em português"),
-                "sets", Map.of("type", "integer", "description", "Número de séries, de 1 a 10"),
-                "reps", Map.of("type", "string", "description", "Repetições, ex: \"8-12\" ou \"15\""),
-                "rest", Map.of("type", "string", "description", "Descanso entre séries, ex: \"60s\" ou \"1:30\""),
-                "notes", Map.of("type", "string", "description", "Dica curta de execução; pode ficar vazia")),
-            "required", List.of("name", "sets", "reps", "rest", "notes"),
-            "additionalProperties", false);
+        // Os campos precisam sair na mesma ordem de "required". Map.of não
+        // guarda ordem, e com a ferramenta estrita os campos fora de ordem
+        // faziam a IA gravar só o primeiro exercício do treino.
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("name", Map.of("type", "string", "description", "Nome do exercício em português"));
+        fields.put("sets", Map.of("type", "integer", "description", "Número de séries, de 1 a 10"));
+        fields.put("reps", Map.of("type", "string", "description", "Repetições, ex: \"8-12\" ou \"15\""));
+        fields.put("rest", Map.of("type", "string", "description", "Descanso entre séries, ex: \"60s\" ou \"1:30\""));
+        fields.put("notes", Map.of("type", "string", "description", "Dica curta de execução; pode ficar vazia"));
+
+        Map<String, Object> exercise = new LinkedHashMap<>();
+        exercise.put("type", "object");
+        exercise.put("properties", fields);
+        exercise.put("required", List.copyOf(fields.keySet()));
+        exercise.put("additionalProperties", false);
 
         return Tool.builder()
             .name("create_workout_day")

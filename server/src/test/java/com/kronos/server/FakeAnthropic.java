@@ -99,7 +99,14 @@ public final class FakeAnthropic {
         event("content_block_delta", """
             {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta",\
             "partial_json":"\\"exercises\\":[{\\"name\\":\\"Supino reto\\",\\"sets\\":4,\\"reps\\":\\"8-10\\",\
-            \\"rest\\":\\"90s\\",\\"notes\\":\\"\\"}]}"}}"""),
+            \\"rest\\":\\"90s\\",\\"notes\\":\\"\\"},{\\"name\\":\\"Crucifixo"}}"""),
+        // A API real manda o JSON em pedaços pequenos, cortados em qualquer ponto
+        event("content_block_delta", """
+            {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta",\
+            "partial_json":" com halteres\\",\\"sets\\":3,\\"reps\\":\\"12\\",\\"rest\\":\\"60s\\",\\"notes\\":\\"\\"}"}}"""),
+        event("content_block_delta", """
+            {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta",\
+            "partial_json":",{\\"name\\":\\"Flexão\\",\\"sets\\":3,\\"reps\\":\\"15\\",\\"rest\\":\\"45s\\",\\"notes\\":\\"\\"}]}"}}"""),
         event("content_block_stop", """
             {"type":"content_block_stop","index":1}"""),
         event("message_delta", """
