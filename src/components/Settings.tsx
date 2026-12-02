@@ -654,7 +654,7 @@ export function Settings({ session, squad, isPersonal, theme, onToggleTheme, onS
                     className="w-9 h-9 rounded-full bg-[var(--surface-3)] shrink-0" referrerPolicy="no-referrer" />
                   <div className="flex-1 min-w-0">
                     <p className="text-sm font-medium text-[var(--text)] truncate">{member.name}</p>
-                    <p className="text-xs text-[var(--text-2)] capitalize">{member.role}</p>
+                    <p className="text-xs text-[var(--text-2)]">{member.role === 'admin' ? 'Administrador' : 'Membro'}</p>
                   </div>
                   {member.role === 'admin' && (
                     <span className="text-[10px] text-[var(--text-2)] bg-[var(--surface-3)] px-2 py-0.5 rounded font-medium">admin</span>
