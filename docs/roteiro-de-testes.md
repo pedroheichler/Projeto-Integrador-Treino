@@ -8,8 +8,8 @@ As sessões de usabilidade com usuários externos não estão neste arquivo: ela
 
 | Conjunto | Comando | Quantidade | O que cobre |
 |---|---|---|---|
-| Servidor | `cd server && ./gradlew test` | 45 | Autenticação, isolamento de dados entre usuários e squads, RN01, RN02, RN04 e RN05, envio de fotos e tratamento de erros, sobre um PostgreSQL real |
-| Interface | `npm test` | 61 | Fila de registros sem conexão, marcação das séries, cronômetro de descanso, cálculos de dieta e peso (RN03), conversa com a IA e análise de refeições |
+| Servidor | `cd server && ./gradlew test` | 48 | Autenticação, isolamento de dados entre usuários e squads, RN01, RN02, RN04 e RN05, envio de fotos e tratamento de erros, sobre um PostgreSQL real |
+| Interface | `npm test` | 69 | Fila de registros sem conexão, marcação das séries, cronômetro de descanso, cálculos de dieta e peso (RN03), conversa com a IA, histórico de conversas e análise de refeições |
 | Aplicativo Android | `cd android && ./gradlew testDebugUnitTest` | 20 | Notificação do fim do descanso, escolha entre câmera e galeria e ligação da tela com a interface |
 
 Todos os testes passaram na última execução, em 30/11/2026.
@@ -59,6 +59,7 @@ Todos os testes passaram na última execução, em 30/11/2026.
 | CT35 | Squad entre aparelhos (R6) | Com o servidor, entrar no mesmo squad em dois celulares | Os dois veem o mesmo plano e os membros | Conforme esperado em 01/12/2026, no servidor hospedado, com as duas contas em janelas separadas do navegador; pendente em dois aparelhos | |
 | CT36 | Registro sem conexão (R5 e R6) | Com o servidor, desligar a internet, marcar séries e religar | Aviso de pendências; os registros sobem quando a rede volta | Verificado por testes automatizados; pendente no aparelho | |
 | CT37 | Atualização do app | Instalar a versão nova sobre a anterior, com dados | Os dados continuam; o banco é atualizado para a versão 2 | Conforme esperado (banco criado na versão 1 e aberto na 2) | |
+| CT38 | Histórico de conversas com a IA | Com o servidor, conversar com a IA, tocar em Nova conversa, abrir Conversas, reabrir a anterior, fechar e abrir o app de novo e apagar a conversa | A conversa aparece na lista, reabre com pergunta e resposta, continua lá depois de reabrir o app e some ao apagar | Conforme esperado em 01/12/2026, com a API real, no navegador | |
 
 ## 3. Defeitos registrados e correções
 

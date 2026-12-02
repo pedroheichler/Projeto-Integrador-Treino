@@ -64,8 +64,8 @@ Sem o arquivo `.env.android`, o app usa o modo local e nenhuma variável é nece
 
 ```bash
 npm run lint                                  # checagem de tipos da interface
-npm test                                      # 61 testes da interface: fila offline, séries, descanso, dieta e IA
-cd server && ./gradlew test                   # 45 testes do servidor, incluindo as regras RN01 a RN05
+npm test                                      # 69 testes da interface: fila offline, séries, descanso, dieta, IA e histórico
+cd server && ./gradlew test                   # 48 testes do servidor, incluindo as regras RN01 a RN05
 cd android && ./gradlew testDebugUnitTest     # 20 testes do app: câmera, notificação e ligação com a interface
 ```
 
