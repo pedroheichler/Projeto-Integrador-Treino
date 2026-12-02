@@ -51,7 +51,7 @@ Para testar as telas de IA sem chave e sem custo, suba o servidor com `KRONOS_FA
 ./gradlew test
 ```
 
-São 44 testes. Quase todos sobem o servidor inteiro sobre um PostgreSQL embutido e falam com ele por HTTP, como a interface faz. A API da Anthropic é trocada por um servidor falso (`FakeAnthropic`), então os testes não usam chave nem gastam créditos.
+São 45 testes. Quase todos sobem o servidor inteiro sobre um PostgreSQL embutido e falam com ele por HTTP, como a interface faz. A API da Anthropic é trocada por um servidor falso (`FakeAnthropic`), então os testes não usam chave nem gastam créditos.
 
 | Arquivo | O que cobre |
 |---|---|

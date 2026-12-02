@@ -8,7 +8,7 @@ As sessões de usabilidade com usuários externos não estão neste arquivo: ela
 
 | Conjunto | Comando | Quantidade | O que cobre |
 |---|---|---|---|
-| Servidor | `cd server && ./gradlew test` | 44 | Autenticação, isolamento de dados entre usuários e squads, RN01, RN02, RN04 e RN05, envio de fotos e tratamento de erros, sobre um PostgreSQL real |
+| Servidor | `cd server && ./gradlew test` | 45 | Autenticação, isolamento de dados entre usuários e squads, RN01, RN02, RN04 e RN05, envio de fotos e tratamento de erros, sobre um PostgreSQL real |
 | Interface | `npm test` | 61 | Fila de registros sem conexão, marcação das séries, cronômetro de descanso, cálculos de dieta e peso (RN03), conversa com a IA e análise de refeições |
 | Aplicativo Android | `cd android && ./gradlew testDebugUnitTest` | 20 | Notificação do fim do descanso, escolha entre câmera e galeria e ligação da tela com a interface |
 
@@ -54,7 +54,7 @@ Todos os testes passaram na última execução, em 30/11/2026.
 | CT30 | Foto de perfil pela câmera (R8) | Em Configurações, trocar a foto escolhendo "Câmera" | Câmera abre; a foto tirada vira a foto de perfil | Verificado por testes automatizados; pendente no aparelho | |
 | CT31 | Tema claro | Alternar o tema | Todos os textos legíveis nos dois temas | Conforme esperado | |
 | CT32 | IA desligada no modo local | Abrir a aba IA sem servidor | Aviso de que a IA funciona com o app ligado ao servidor | Conforme esperado | |
-| CT33 | Kronos IA — montar treino (R7) | Com o servidor, pedir um treino para um dia | Treino gravado no dia e cartão "treino adicionado" | Conforme esperado com a API simulada; pendente com a chave real | |
+| CT33 | Kronos IA — montar treino (R7) | Com o servidor, pedir um treino para um dia | Treino gravado no dia e cartão "treino adicionado" | Conforme esperado em 01/12/2026, com a chave real, depois da correção do defeito D24 (antes, só o primeiro exercício era gravado) | |
 | CT34 | RN05 | Com o servidor, pedir ajuste de carga de um exercício com menos de 3 execuções | A IA não sugere ajuste de carga para ele | Verificado por testes automatizados; pendente com a chave real | |
 | CT35 | Squad entre aparelhos (R6) | Com o servidor, entrar no mesmo squad em dois celulares | Os dois veem o mesmo plano e os membros | Conforme esperado em 01/12/2026, no servidor hospedado, com as duas contas em janelas separadas do navegador; pendente em dois aparelhos | |
 | CT36 | Registro sem conexão (R5 e R6) | Com o servidor, desligar a internet, marcar séries e religar | Aviso de pendências; os registros sobem quando a rede volta | Verificado por testes automatizados; pendente no aparelho | |
@@ -89,6 +89,7 @@ Severidade: **Alta** impede um fluxo principal ou causa perda de dados; **Média
 | D21 | O resumo semanal usava uma meta de água diferente da tela e contava séries não concluídas | Baixa | Corrigido | Commit `cbf6170` |
 | D22 | Aviso do topo e cronômetro ilegíveis no tema claro | Baixa | Corrigido | Commit `e617ce7` |
 | D23 | No modo local, contas diferentes do mesmo aparelho conseguem ler dados umas das outras pela API interna | Baixa | Não corrigido | As telas do aplicativo não fazem essa consulta e o aparelho é pessoal. No servidor, toda consulta é restrita por `AccessRules`. Registrado como limitação |
+| D24 | No Kronos IA, o treino gravado traz só o primeiro exercício, embora o texto da resposta descreva todos (3 de 3 tentativas com a API real) | Alta | Corrigido | A ferramenta é estrita e os campos do exercício iam fora da ordem de `required` (`Map.of` não guarda ordem); com isso a API devolvia só o primeiro item. Os campos agora saem em ordem fixa e o teste `camposDoExercicioVaoNaOrdemDoRequired` confere. Commit `b14b209` |
 
 ## 4. Sessões de usabilidade
 
