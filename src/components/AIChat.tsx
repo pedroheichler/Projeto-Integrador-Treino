@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, type ReactNode } from 'react';
-import { Send, Loader2, Sparkles, RotateCcw, CheckCircle2, Calendar } from 'lucide-react';
+import { Send, Loader2, Sparkles, RotateCcw, CheckCircle2, Calendar, History, Plus, Trash2 } from 'lucide-react';
 import type { Squad } from '../types';
 import {
   sendMessage,
@@ -8,6 +8,15 @@ import {
   type WorkoutExercise,
   type WorkoutCreatedEvent,
 } from '../services/workoutChat';
+import {
+  conversationTitle,
+  createConversation,
+  deleteConversation,
+  listConversations,
+  loadConversation,
+  saveMessage,
+  type ConversationSummary,
+} from '../services/chatHistory';
 
 interface WorkoutCard {
   dayName: string;
@@ -193,16 +202,96 @@ export function AIChat({ squad, streak, progressStats, onCreateWorkout }: AIChat
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const send = async (text: string) => {
+  // ── Histórico de conversas ──
+  // A conversa aberta (null = nova, ainda não guardada). Fica num ref porque a
+  // gravação acontece no fim da resposta, depois de vários segundos.
+  const conversationIdRef = useRef<string | null>(null);
+  // Gravações em fila, na ordem em que as mensagens aconteceram
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const [showHistory, setShowHistory] = useState(false);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [historyState, setHistoryState] = useState<'idle' | 'loading' | 'error'>('idle');
+
+  const enqueueSave = (task: () => Promise<void>) => {
+    saveQueueRef.current = saveQueueRef.current
+      .then(task)
+      .catch(err => console.error('Não foi possível guardar a conversa:', err));
+  };
+
+  // Guarda a troca de mensagens que deu certo; a conversa nasce na primeira
+  const persist = (newMessages: UIMessage[], title: string) => {
+    let conversationId = conversationIdRef.current;
+    if (!conversationId) {
+      const id = crypto.randomUUID();
+      conversationId = id;
+      conversationIdRef.current = id;
+      enqueueSave(() => createConversation(id, conversationTitle(title)));
+    }
+    const id = conversationId;
+    for (const m of newMessages) enqueueSave(() => saveMessage(id, m));
+  };
+
+  const refreshConversations = async () => {
+    setHistoryState('loading');
+    try {
+      await saveQueueRef.current;
+      setConversations(await listConversations());
+      setHistoryState('idle');
+    } catch (err) {
+      console.error('Erro ao carregar o histórico:', err);
+      setHistoryState('error');
+    }
+  };
+
+  const toggleHistory = () => {
+    if (!showHistory) refreshConversations();
+    setShowHistory(open => !open);
+  };
+
+  const newConversation = () => {
+    conversationIdRef.current = null;
+    setMessages([]);
+    setLastFailedMsg(null);
+    setShowHistory(false);
+  };
+
+  const openConversation = async (id: string) => {
+    setHistoryState('loading');
+    try {
+      const loaded = await loadConversation(id);
+      conversationIdRef.current = id;
+      setMessages(loaded);
+      setLastFailedMsg(null);
+      setShowHistory(false);
+      setHistoryState('idle');
+    } catch (err) {
+      console.error('Erro ao abrir a conversa:', err);
+      setHistoryState('error');
+    }
+  };
+
+  const removeConversation = async (id: string) => {
+    try {
+      await deleteConversation(id);
+      setConversations(prev => prev.filter(c => c.id !== id));
+      if (conversationIdRef.current === id) newConversation();
+    } catch (err) {
+      console.error('Erro ao apagar a conversa:', err);
+      setHistoryState('error');
+    }
+  };
+
+  const send = async (text: string, title?: string) => {
     if (!text.trim() || loading) return;
 
     const trimmed = text.trim();
+    const userMessage: UIMessage = { id: crypto.randomUUID(), role: 'user', text: trimmed };
     const context = buildWorkoutContext(squad, streak, progressStats);
 
     const history = buildChatHistory(messages);
 
     setLastFailedMsg(null);
-    setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'user', text: trimmed }]);
+    setMessages(prev => [...prev, userMessage]);
     setInput('');
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
     setLoading(true);
@@ -250,29 +339,38 @@ export function AIChat({ squad, streak, progressStats, onCreateWorkout }: AIChat
           : prev.filter(m => m.id !== aiId)
       );
 
+      // A pergunta só é guardada junto com a resposta: pedido que falhou não entra
+      const exchange: UIMessage[] = [userMessage];
+      if (fullText.trim()) exchange.push({ id: aiId, role: 'assistant', text: fullText });
+
       // Um treino por vez: o cartão de "adicionado" só aparece depois de gravado
       for (const ev of workouts) {
         try {
           await createWorkoutRef.current(ev.dayName, ev.focus, ev.exercises);
-          setMessages(prev => [...prev, {
+          const card: UIMessage = {
             id: crypto.randomUUID(),
             role: 'assistant',
             text: '',
             workoutCard: { dayName: ev.dayName, focus: ev.focus, exercises: ev.exercises },
-          }]);
+          };
+          exchange.push(card);
+          setMessages(prev => [...prev, card]);
         } catch (err: unknown) {
           const reason = err instanceof Error && err.message
             ? err.message
             : `Não foi possível salvar o treino de ${ev.dayName}. Tente de novo.`;
-          setMessages(prev => [...prev, {
+          const warning: UIMessage = {
             id: crypto.randomUUID(),
             role: 'assistant',
             text: `⚠️ ${reason}`,
             error: 'workout',
             failedDay: ev.dayName,
-          }]);
+          };
+          exchange.push(warning);
+          setMessages(prev => [...prev, warning]);
         }
       }
+      persist(exchange, title ?? trimmed);
     } catch (err: unknown) {
       const { message, retryable } = classifyChatError(err);
       failRequest(message, retryable);
@@ -294,6 +392,66 @@ export function AIChat({ squad, streak, progressStats, onCreateWorkout }: AIChat
 
   return (
     <div className="flex flex-col gap-4">
+      {/* Histórico de conversas */}
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={toggleHistory}
+          disabled={loading}
+          aria-expanded={showHistory}
+          className="min-h-[44px] text-xs text-[var(--text-2)] border border-[var(--border)] rounded-full px-3 py-1.5 hover:border-[var(--accent-line)] hover:text-[var(--accent)] transition-colors disabled:opacity-40 flex items-center gap-1.5"
+        >
+          <History size={13} aria-hidden="true" />
+          Conversas
+        </button>
+      </div>
+
+      {showHistory && (
+        <div className="bg-[var(--surface)] border border-[var(--border)] rounded-2xl p-3" aria-label="Conversas anteriores">
+          <button
+            type="button"
+            onClick={newConversation}
+            className="w-full min-h-[44px] flex items-center gap-2 px-3 rounded-xl text-sm font-semibold text-[var(--accent)] hover:bg-[var(--surface-2)] transition-colors"
+          >
+            <Plus size={15} aria-hidden="true" />
+            Nova conversa
+          </button>
+          {historyState === 'loading' && (
+            <p className="text-xs text-[var(--text-2)] px-3 py-3" role="status">Carregando conversas...</p>
+          )}
+          {historyState === 'error' && (
+            <p className="text-xs text-red-400 px-3 py-3" role="alert">Não foi possível carregar o histórico. Confira a conexão e tente de novo.</p>
+          )}
+          {historyState === 'idle' && conversations.length === 0 && (
+            <p className="text-xs text-[var(--text-2)] px-3 py-3">Nenhuma conversa guardada ainda.</p>
+          )}
+          {historyState === 'idle' && conversations.map(c => (
+            <div key={c.id} className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => openConversation(c.id)}
+                className={`flex-1 min-w-0 min-h-[44px] text-left px-3 py-2 rounded-xl hover:bg-[var(--surface-2)] transition-colors ${
+                  c.id === conversationIdRef.current ? 'bg-[var(--surface-2)]' : ''
+                }`}
+              >
+                <span className="block text-sm text-[var(--text)] truncate">{c.title}</span>
+                <span className="block text-[10px] text-[var(--text-3)]">
+                  {new Date(c.updated_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => removeConversation(c.id)}
+                aria-label={`Apagar a conversa ${c.title}`}
+                className="w-11 h-11 shrink-0 flex items-center justify-center rounded-xl text-[var(--text-3)] hover:text-red-400 hover:bg-[var(--surface-2)] transition-colors"
+              >
+                <Trash2 size={14} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Empty state */}
       {isEmpty && (
         <div className="mb-2">
@@ -311,7 +469,7 @@ export function AIChat({ squad, streak, progressStats, onCreateWorkout }: AIChat
               <button
                 type="button"
                 key={action.label}
-                onClick={() => send(action.prompt)}
+                onClick={() => send(action.prompt, action.label)}
                 disabled={loading}
                 className="min-h-[44px] bg-[var(--surface)] border border-[var(--border)] rounded-xl p-4 text-left hover:border-[var(--accent-line)] hover:bg-[var(--surface-2)] transition-all group disabled:opacity-50"
               >
@@ -414,7 +572,7 @@ export function AIChat({ squad, streak, progressStats, onCreateWorkout }: AIChat
             <button
               type="button"
               key={action.label}
-              onClick={() => send(action.prompt)}
+              onClick={() => send(action.prompt, action.label)}
               disabled={loading}
               className="min-h-[44px] text-xs text-[var(--text-2)] border border-[var(--border)] rounded-full px-3 py-1.5 hover:border-[var(--accent-line)] hover:text-[var(--accent)] transition-colors disabled:opacity-40 whitespace-nowrap"
             >
@@ -423,13 +581,12 @@ export function AIChat({ squad, streak, progressStats, onCreateWorkout }: AIChat
           ))}
           <button
             type="button"
-            onClick={() => setMessages([])}
+            onClick={newConversation}
             disabled={loading}
-            aria-label="Limpar conversa"
-            className="min-h-[44px] text-xs text-[var(--text-3)] border border-[var(--border)] rounded-full px-3 py-1.5 hover:border-red-500/30 hover:text-red-400 transition-colors disabled:opacity-40 flex items-center gap-1"
+            className="min-h-[44px] text-xs text-[var(--text-3)] border border-[var(--border)] rounded-full px-3 py-1.5 hover:border-[var(--accent-line)] hover:text-[var(--accent)] transition-colors disabled:opacity-40 flex items-center gap-1"
           >
-            <RotateCcw size={10} aria-hidden="true" />
-            Limpar
+            <Plus size={11} aria-hidden="true" />
+            Nova conversa
           </button>
         </div>
       )}
