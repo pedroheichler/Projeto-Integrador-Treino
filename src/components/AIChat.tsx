@@ -181,6 +181,14 @@ export function AIChat({ squad, streak, progressStats, onCreateWorkout }: AIChat
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  // A resposta da IA leva vários segundos. Ao gravar o treino, usa a função da
+  // tela atual, que conhece o plano carregado: a do momento do envio podia
+  // ter o plano ainda vazio e dizer que o dia não existia.
+  const createWorkoutRef = useRef(onCreateWorkout);
+  useEffect(() => {
+    createWorkoutRef.current = onCreateWorkout;
+  }, [onCreateWorkout]);
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
@@ -245,7 +253,7 @@ export function AIChat({ squad, streak, progressStats, onCreateWorkout }: AIChat
       // Um treino por vez: o cartão de "adicionado" só aparece depois de gravado
       for (const ev of workouts) {
         try {
-          await onCreateWorkout(ev.dayName, ev.focus, ev.exercises);
+          await createWorkoutRef.current(ev.dayName, ev.focus, ev.exercises);
           setMessages(prev => [...prev, {
             id: crypto.randomUUID(),
             role: 'assistant',
