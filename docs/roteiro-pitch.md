@@ -6,33 +6,33 @@ Gabriel e Pedro ficam ao lado: a banca pode fazer perguntas a qualquer um dos tr
 
 ## Slide 1 — Capa (30 s)
 
-> "Boa tarde. Nós somos a equipe Kronos: eu sou o Igor, e estes são o Gabriel e o Pedro. O Kronos é um aplicativo Android que junta treino, dieta e treino em grupo no mesmo lugar."
+> "Boa tarde. Nós somos a equipe Kronos: eu sou o Igor, e estes são o Gabriel e o Pedro. O Kronos junta treino, dieta e squad no mesmo app. É um aplicativo Android para organizar os treinos da semana, registrar séries e cargas e acompanhar a dieta, a hidratação e as medidas do corpo."
 
 ## Slide 2 — O problema (45 s)
 
-> "Quem treina hoje vive pulando de app em app. As séries e as cargas ficam num caderno, numa planilha ou num app de treino. A dieta, a água e as medidas ficam em outros aplicativos. E quem treina sozinho perde motivação, porque não tem com quem comparar o próprio progresso. No fim, a pessoa não sabe se está evoluindo."
+> "Hoje, quem treina vive em vários apps. O treino fica num lugar: as séries e as cargas vão para um caderno, uma planilha ou um app de treino. A dieta fica em outro: refeições, água e medidas espalhadas em apps diferentes. E quem treina sozinho perde a motivação e não tem com quem comparar o próprio progresso."
 
 ## Slide 3 — A solução (45 s)
 
-> "O Kronos reúne tudo isso. No treino, a pessoa monta o plano da semana, registra cada série com carga e repetições, acompanha a sequência de dias treinados e os recordes. Na dieta, registra água, refeições, peso e medidas, e vê a evolução num gráfico. E com os squads, cria um grupo ou entra com um código de convite e treina junto com os amigos, todos com o mesmo plano. Além disso, tem o Kronos IA: a pessoa pede em português, por exemplo, 'monta um treino de pernas para quarta', e o treino já entra no plano."
+> "O Kronos reúne tudo em um só app. No treino, a pessoa monta o plano da semana, escolhe os exercícios, registra séries e cargas durante a sessão e acompanha a sequência de dias treinados e o progresso. Na dieta, registra a água, as refeições, a rotina alimentar com os favoritos, o peso e as medidas. Nos squads, cria um grupo ou entra com um código e treina junto com os amigos. E tem o Kronos IA: a pessoa pede em português, por exemplo 'monte um treino de pernas para quarta', e o treino entra no plano. A IA também analisa uma refeição pela foto e escreve o resumo da semana."
 
 ## Slide 4 — Produto (1 min)
 
-> "O aplicativo já está funcionando no Android. Ele é um app nativo em Java, com um servidor e um banco SQLite dentro do próprio celular, então funciona mesmo sem internet. As telas são feitas em React e TypeScript. A conta é protegida: a senha nunca é guardada como texto, só como hash, e cada usuário só enxerga os próprios dados. E tem o servidor na nuvem, em Spring Boot com PostgreSQL: ele guarda os dados fora do celular, liga o squad entre aparelhos diferentes e é quem conversa com a IA, para a chave nunca ficar dentro do app."
+> "O beta já está funcionando no Android. É um app nativo em Java, com um backend próprio dentro do app: um servidor HTTP com banco SQLite, por isso funciona mesmo sem internet. A interface é feita em React com TypeScript e vai empacotada no app por uma WebView. A conta é segura: no cadastro e no login, a senha é guardada só em hash, com PBKDF2, e a sessão usa um token. E tem a nuvem: um servidor em Spring Boot com PostgreSQL guarda os dados fora do celular e liga o squad entre aparelhos diferentes. A IA é chamada por esse servidor, então a chave nunca vai para dentro do app."
 
 Se der tempo, mostrar o app no celular por uns 20 segundos: a tela Hoje com o treino do dia e o cartão "Treino adicionado" depois de pedir um treino à IA.
 
 ## Slide 5 — Modelo de negócio (1 min)
 
-> "Como o Kronos se sustenta? O básico é gratuito: treino e dieta. A inteligência artificial fica no plano Premium, por R$ 19,90 por mês ou R$ 149,90 por ano: o chat que monta treinos, a análise de comida e o resumo semanal. A IA é o que tem custo para nós, porque cada pergunta usa um serviço pago, então faz sentido ela estar no plano pago. E o terceiro caminho são parcerias: academias, personal trainers e nutricionistas usando os squads para acompanhar os alunos."
+> "Isto é uma proposta de como o Kronos pode gerar receita, em três frentes. O básico é grátis: treino e dieta. A IA fica no Premium, por R$ 19,90 por mês ou R$ 149,90 por ano, com o chat, a análise de comida e o resumo semanal. Faz sentido ela ser paga, porque cada pergunta à IA tem custo para nós. E a terceira frente são as parcerias: academias, personal trainers e nutricionistas acompanhando os alunos pelos squads."
 
 ## Slide 6 — Próximos passos (45 s)
 
-> "Nada disto está no aplicativo ainda: é o que vem depois. Os próximos passos para virar produto são: publicar na Play Store, para qualquer pessoa instalar; colocar uma imagem de cada exercício mostrando a postura correta; depois vídeos curtos de execução; e trocar aos poucos as telas para Java nativo, uma de cada vez."
+> "Para ir do beta ao produto, temos quatro passos, e nenhum deles está no app ainda. Primeiro, publicar na Play Store, para qualquer pessoa instalar. Segundo, fotos dos exercícios: uma imagem de cada um mostrando a postura correta. Terceiro, vídeos curtos ensinando como executar cada exercício. E quarto, trocar as telas da WebView por telas em Java, uma de cada vez."
 
 ## Slide 7 — Encerramento (15 s)
 
-> "O Kronos coloca treino, dieta e squad no mesmo lugar. O código está todo no GitHub, no endereço da tela. Obrigado, e estamos à disposição para perguntas."
+> "Treino, dieta e squad: o progresso todo no mesmo lugar. O código está no GitHub, no endereço da tela. Obrigado, e estamos à disposição para perguntas."
 
 ## Perguntas prováveis da banca
 
