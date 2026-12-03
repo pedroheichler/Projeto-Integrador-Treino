@@ -28,12 +28,7 @@ Se der tempo, mostrar o app no celular por uns 20 segundos: a tela Hoje com o tr
 
 ## Slide 6 — Próximos passos (45 s)
 
-> "Os próximos passos para virar produto: colocar uma imagem de cada exercício mostrando a postura correta, depois vídeos curtos de execução, e trocar aos poucos as telas para Java nativo, uma de cada vez."
-
-**Atenção — o item 1 do slide está desatualizado.** O servidor em Spring Boot com PostgreSQL **já foi feito e está no ar**: é ele que guarda os dados fora do celular, permite o squad entre celulares diferentes e roda a IA. Duas opções:
-
-- **Melhor:** trocar o item 1 do slide por outro próximo passo, como "Publicar na Play Store" ou "Lembretes de treino e de água".
-- **Se não der para mexer no slide,** dizer: "O primeiro item, o servidor, nós já concluímos: ele está no ar e é o que permite o squad entre celulares e a IA."
+> "O aplicativo já funciona de ponta a ponta, inclusive com o servidor na nuvem, que guarda os dados fora do celular e permite o squad entre celulares diferentes. Os próximos passos para virar produto são: publicar na Play Store, para qualquer pessoa instalar; colocar uma imagem de cada exercício mostrando a postura correta; depois vídeos curtos de execução; e trocar aos poucos as telas para Java nativo, uma de cada vez."
 
 ## Slide 7 — Encerramento (15 s)
 
