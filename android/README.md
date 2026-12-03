@@ -34,7 +34,8 @@ Pela linha de comando: `cd android` e depois `gradlew assembleDebug`. O APK sai 
 - Recordes: série concluída de maior carga e, no empate, mais repetições (RN02)
 - Dieta: água, refeições, rotina alimentar, favoritos, peso e medidas
 - Squads: criar e entrar por código; o admin gera ou revoga o código e remove membros (RN04)
-- Fotos de perfil e de squad
+- Fotos de perfil e de squad, pela câmera ou pela galeria
+- Notificação no fim do descanso entre as séries, mesmo com o app em segundo plano
 
 No modo local os squads só funcionam entre contas do mesmo aparelho, porque o banco fica nele, e a IA fica desligada (a chave da IA não pode ir dentro do app). Os dois passam a funcionar com o app ligado ao servidor.
 
@@ -43,12 +44,32 @@ No modo local os squads só funcionam entre contas do mesmo aparelho, porque o b
 | Arquivo | Função |
 |---|---|
 | `KronosApplication` | Sobe o backend quando o app abre |
-| `MainActivity` | WebView com o frontend, botão voltar, barras do sistema, seletor de arquivos |
+| `MainActivity` | WebView com o frontend, botão voltar, barras do sistema e a ligação com os recursos do aparelho |
+| `PhotoPicker` | Câmera e galeria para os campos de foto da interface |
+| `NativeBridge` | O que a interface pode pedir ao aparelho (disponível na página como `KronosNative`) |
+| `RestNotifier` e `RestAlarmReceiver` | Alarme e notificação do fim do descanso entre as séries |
 | `backend/ApiServer` | Servidor HTTP: rotas da API, fotos e arquivos do frontend |
 | `backend/Database` | Esquema SQLite (tabelas do app) |
 | `backend/AuthService` | Cadastro, login, logout, validação de token |
 | `backend/QueryService` | select/insert/update/upsert/delete com filtros, validando tabelas e colunas |
 | `backend/RpcService` | Regras de negócio: sequência, recordes, convite e membros do squad, sessão de treino, dieta |
+
+## Testes
+
+```
+gradlew testDebugUnitTest
+```
+
+São 20 testes que rodam no computador, sem emulador (Robolectric): o alarme e a notificação do fim do descanso, a escolha entre câmera e galeria e a ligação da tela com a interface.
+
+Se o projeto estiver numa pasta com acento no caminho (ex: `C:\Programação\...`), o Gradle não encontra as classes de teste no Windows. Nesse caso, aponte uma letra de unidade para a pasta e rode por ela:
+
+```
+subst K: "C:\caminho\com\acento\Treino"
+K:
+cd android
+gradlew testDebugUnitTest
+```
 
 ## Desenvolvendo o frontend com hot reload
 

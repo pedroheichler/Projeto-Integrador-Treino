@@ -55,6 +55,24 @@ class AiTest extends ApiTestBase {
     }
 
     @Test
+    void rn05_historicoMostraASerieMaisPesadaDoDiaComAsRepeticoesDela() {
+        User ana = newUser("Ana");
+        String squad = newSquad(ana, "Squad");
+        String supino = newExercise(ana, dayId(ana, squad, 0), "Supino reto");
+
+        for (String date : List.of("2026-11-03", "2026-11-05", "2026-11-07")) {
+            logSet(ana, supino, date, 0, 40.0, 15, true); // aquecimento
+            logSet(ana, supino, date, 1, 80.0, 6, true);  // série de trabalho
+            logSet(ana, supino, date, 2, 80.0, 5, true);
+        }
+
+        String rule = ai.loadAdjustmentRule(ana.id);
+        // 80 kg x 15 nunca aconteceu: as 15 repetições foram com 40 kg
+        assertTrue(rule.contains("2026-11-07 80.0 kg x 6"), rule);
+        assertFalse(rule.contains("x 15"), rule);
+    }
+
+    @Test
     void rn05_regraVaiNoPedidoParaAIA() {
         User ana = newUser("Ana");
         assertEquals(200, post("/ai", ana.token, chat("Posso aumentar a carga do supino?")).status);
@@ -83,6 +101,9 @@ class AiTest extends ApiTestBase {
         assertTrue(reply.body.contains("\"day_name\":\"Segunda\""));
         assertTrue(reply.body.contains("\"name\":\"Supino reto\""));
         assertTrue(reply.body.contains("\"sets\":4"));
+        // Todos os exercícios do treino chegam, não só o primeiro
+        assertTrue(reply.body.contains("\"name\":\"Crucifixo com halteres\""));
+        assertTrue(reply.body.contains("\"name\":\"Flexão\""));
     }
 
     @Test
@@ -100,6 +121,21 @@ class AiTest extends ApiTestBase {
         assertEquals("create_workout_day", tool.get("name"));
         assertEquals(true, tool.get("strict"));
         assertEquals(List.of(Map.of("role", "user", "content", "Oi")), sent.get("messages"));
+    }
+
+    @Test
+    void camposDoExercicioVaoNaOrdemDoRequired() {
+        // Na ferramenta estrita, campos fora da ordem de "required" faziam a IA
+        // gravar só o primeiro exercício do treino (defeito D24)
+        User ana = newUser("Ana");
+        post("/ai", ana.token, chat("Oi"));
+
+        Map<?, ?> tool = (Map<?, ?>) ((List<?>) ANTHROPIC.lastRequest().get("tools")).get(0);
+        Map<?, ?> schema = (Map<?, ?>) tool.get("input_schema");
+        Map<?, ?> items = (Map<?, ?>) ((Map<?, ?>) ((Map<?, ?>) schema.get("properties")).get("exercises")).get("items");
+
+        assertEquals(items.get("required"), List.copyOf(((Map<?, ?>) items.get("properties")).keySet()));
+        assertEquals(schema.get("required"), List.copyOf(((Map<?, ?>) schema.get("properties")).keySet()));
     }
 
     @Test

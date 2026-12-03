@@ -34,7 +34,7 @@ export async function collectWeekFacts(userId: string): Promise<WeekFacts> {
   const prevTo = localDateStr(new Date(today.getTime() - 7 * 86400000));
   const to = localDateStr(today);
 
-  const [prog, prevProg, water, settings, diet, weight, latestWeight, logs] = await Promise.all([
+  const results = await Promise.all([
     api.from('exercise_progress').select('date')
       .eq('user_id', userId).eq('completed', true).gte('date', from).lte('date', to),
     api.from('exercise_progress').select('date')
@@ -45,13 +45,21 @@ export async function collectWeekFacts(userId: string): Promise<WeekFacts> {
     api.rpc('diet_daily_totals', { p_from: from, p_to: to }),
     api.from('body_weight').select('date, weight')
       .eq('user_id', userId).gte('date', prevFrom).order('date', { ascending: true }),
-    // Peso mais recente de qualquer data: é ele que define a meta de água (RN03),
-    // igual à tela de Dieta, mesmo que a pessoa não tenha se pesado nestas duas semanas
-    api.from('body_weight').select('weight')
-      .eq('user_id', userId).order('date', { ascending: false }).limit(1),
+    // Só série concluída conta como carga feita (mesma regra do recorde, RN02)
     api.from('set_logs').select('exercise_id, date, weight, exercises(name)')
-      .eq('user_id', userId).not('weight', 'is', null).gte('date', prevFrom).lte('date', to),
+      .eq('user_id', userId).eq('done', true).not('weight', 'is', null).gte('date', prevFrom).lte('date', to),
+    // Peso mais recente, sem limite de data: é o que a tela de Hidratação usa na meta
+    api.from('body_weight').select('date, weight')
+      .eq('user_id', userId).order('date', { ascending: false }).limit(1),
   ]);
+
+  // Consulta que falhou não pode virar "0 treinos" no texto da IA
+  const failed = results.find(r => r.error);
+  if (failed) {
+    console.error('Erro ao juntar os dados da semana:', failed.error);
+    throw new Error('Não foi possível carregar os dados da semana. Tente de novo.');
+  }
+  const [prog, prevProg, water, settings, diet, weight, logs, latestWeight] = results;
 
   const dias = new Set((prog.data ?? []).map((r: any) => r.date));
 
@@ -65,10 +73,10 @@ export async function collectWeekFacts(userId: string): Promise<WeekFacts> {
     ? Math.round(dietRows.reduce((a, r) => a + Number(r.protein), 0) / dietRows.length) : null;
 
   const weights = (weight.data ?? []).map((r: any) => ({ date: r.date, w: Number(r.weight) }));
-  const pesoAtual = weights.length ? weights[weights.length - 1].w : null;
-  // RN03: sem meta manual, usa 35 ml × peso mais recente (ou 2000 ml sem peso)
-  const ultimoPeso = (latestWeight.data ?? [])[0] as { weight: number | string } | undefined;
-  const waterGoal = effectiveWaterGoal(settings.data?.water_goal_ml, ultimoPeso ? Number(ultimoPeso.weight) : null);
+  const latestRow = ((latestWeight.data ?? []) as any[])[0];
+  const pesoAtual = latestRow ? Number(latestRow.weight) : null;
+  // RN03: a mesma conta da tela de Hidratação (services/waterGoal.ts)
+  const waterGoal = effectiveWaterGoal(settings.data?.water_goal_ml, pesoAtual);
   const diasComMetaAgua = Object.values(perDay).filter(ml => ml >= waterGoal).length;
   const pesoVariacao = weights.length >= 2 ? weights[weights.length - 1].w - weights[0].w : null;
 

@@ -22,17 +22,57 @@ const MEASURE_FIELDS = [
   { key: 'thigh', label: 'Coxa' },
 ] as const;
 
+/** "YYYY-MM-DD" → número do dia, para contar dias entre duas datas sem depender de fuso */
+function dayNumber(date: string): number {
+  const [y, m, d] = date.split('-').map(Number);
+  return Math.round(Date.UTC(y, m - 1, d) / 86400000);
+}
+
 /**
  * O peso oscila muito de um dia para o outro (água, sal, horário).
- * A média dos últimos 7 registros mostra a tendência real e evita
+ * A média dos registros dos últimos 7 dias mostra a tendência real e evita
  * que a pessoa desanime com uma variação que não significa nada.
+ *
+ * A janela é contada em dias, não em registros: quem se pesa uma vez por
+ * semana não pode ter 7 semanas misturadas numa "média de 7 dias".
+ * Espera os pontos em ordem crescente de data.
  */
-function movingAverage(points: WeighIn[], window = 7): { date: string; avg: number }[] {
-  return points.map((_, i) => {
-    const slice = points.slice(Math.max(0, i - window + 1), i + 1);
-    const avg = slice.reduce((a, p) => a + p.weight, 0) / slice.length;
-    return { date: points[i].date, avg };
+export function movingAverage(points: WeighIn[], days = 7): { date: string; avg: number }[] {
+  return points.map((point, i) => {
+    const end = dayNumber(point.date);
+    let sum = 0;
+    let count = 0;
+    for (let j = i; j >= 0 && end - dayNumber(points[j].date) < days; j--) {
+      sum += points[j].weight;
+      count++;
+    }
+    return { date: point.date, avg: sum / count };
   });
+}
+
+/**
+ * Variação do peso e em quantos dias ela aconteceu.
+ *
+ * Compara a média de 7 dias de agora com a do registro mais recente que
+ * tenha pelo menos uma semana. Se todos os registros têm menos de uma
+ * semana, as médias se sobrepõem: aí vale a diferença real desde o primeiro.
+ */
+export function weightTrend(points: WeighIn[]): { delta: number; days: number } | null {
+  if (points.length < 2) return null;
+  const avg = movingAverage(points);
+  const last = points.length - 1;
+  const today = dayNumber(points[last].date);
+
+  let ref = -1;
+  for (let i = last - 1; i >= 0; i--) {
+    if (today - dayNumber(points[i].date) >= 7) { ref = i; break; }
+  }
+  if (ref >= 0) {
+    return { delta: avg[last].avg - avg[ref].avg, days: today - dayNumber(points[ref].date) };
+  }
+
+  const days = today - dayNumber(points[0].date);
+  return days > 0 ? { delta: points[last].weight - points[0].weight, days } : null;
 }
 
 export function Corpo({ session }: { session: Session }) {
@@ -91,15 +131,13 @@ export function Corpo({ session }: { session: Session }) {
     const current = weights[weights.length - 1];
     const currentAvg = avg[avg.length - 1].avg;
 
-    // Compara com a média de 7 dias atrás para medir a tendência
-    const weekAgoIdx = Math.max(0, avg.length - 8);
-    const weekAgoAvg = avg[weekAgoIdx].avg;
-    const delta = currentAvg - weekAgoAvg;
+    // Tendência medida por data (null enquanto só há um registro)
+    const trend = weightTrend(weights);
 
     const min = Math.min(...weights.map(p => p.weight));
     const max = Math.max(...weights.map(p => p.weight));
 
-    return { avg, current, currentAvg, delta, min, max };
+    return { avg, current, currentAvg, trend, min, max };
   }, [weights]);
 
   const saveWeight = async () => {
@@ -217,21 +255,23 @@ export function Corpo({ session }: { session: Session }) {
                 {stats.current.weight.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}
                 <span className="text-base font-semibold text-[var(--text-2)]"> kg</span>
               </span>
-              {(() => {
-                const d = stats.delta;
+              {stats.trend && (() => {
+                const { delta: d, days } = stats.trend;
                 const flat = Math.abs(d) < 0.05;
                 const Icon = flat ? Minus : d < 0 ? TrendingDown : TrendingUp;
                 const color = flat ? 'text-[var(--text-2)]' : d < 0 ? 'text-[var(--accent)]' : 'text-[var(--load)]';
+                // Só é "na semana" quando a comparação cobre mesmo 7 dias
+                const period = days === 7 ? 'na semana' : days === 1 ? 'em 1 dia' : `em ${days} dias`;
                 return (
                   <span className={`flex items-center gap-1 text-[12.5px] font-semibold ${color}`}>
                     <Icon size={14} />
-                    {flat ? 'estável' : `${d > 0 ? '+' : ''}${d.toFixed(1)} kg na semana`}
+                    {flat ? 'estável' : `${d > 0 ? '+' : ''}${d.toFixed(1)} kg ${period}`}
                   </span>
                 );
               })()}
             </div>
             <p className="text-[11px] text-[var(--text-3)] mt-1.5">
-              Média atual: {stats.currentAvg.toFixed(1)} kg · {weights.length} registros
+              Média de 7 dias: {stats.currentAvg.toFixed(1)} kg · {weights.length} {weights.length === 1 ? 'registro' : 'registros'}
             </p>
 
             {/* Gráfico: pontos reais + linha da média móvel */}

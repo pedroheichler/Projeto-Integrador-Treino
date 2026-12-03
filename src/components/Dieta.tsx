@@ -132,13 +132,49 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
   const [favorites, setFavorites] = useState<Favorite[]>([]);
   const [pickingFavFor, setPickingFavFor] = useState<string | null>(null);
 
-  const todayStr = localDateStr();
+  // A lista de refeições do dia não carregou (não é o mesmo que "dia sem refeições")
+  const [mealsFailed, setMealsFailed] = useState(false);
+  const [routineError, setRoutineError] = useState<string | null>(null);
+  const [savingMeal, setSavingMeal] = useState(false);
+  // Trava contra toque duplo: o estado só muda no próximo render, a ref é na hora
+  const savingMealRef = useRef(false);
+  const addingFavRef = useRef(false);
+  // Registros de água desfeitos antes de o servidor confirmar a gravação
+  const undoneTempIds = useRef(new Set<string>());
+
+  const [todayStr, setTodayStr] = useState(() => localDateStr());
+  const todayRef = useRef(todayStr);
   const today = viewDate;
   const isToday = viewDate === todayStr;
+
+  // Virada do dia: o app fica aberto (ou em segundo plano) de um dia para o
+  // outro. Quem estava em "hoje" passa para o novo dia; sem isso, a água e as
+  // refeições da manhã eram gravadas na data de ontem.
+  useEffect(() => {
+    const checkDay = () => {
+      const now = localDateStr();
+      const before = todayRef.current;
+      if (now === before) return;
+      todayRef.current = now;
+      setTodayStr(now);
+      setViewDate(v => (v === before ? now : v));
+    };
+    document.addEventListener('visibilitychange', checkDay);
+    window.addEventListener('focus', checkDay);
+    const timer = window.setInterval(checkDay, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', checkDay);
+      window.removeEventListener('focus', checkDay);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // ── Carregar dados ──
   useEffect(() => {
     if (!session) return;
+    // O dia pode mudar no meio do carregamento (virada do dia): a resposta
+    // do dia antigo não pode sobrescrever a do novo
+    let cancelled = false;
     const load = async () => {
       setLoading(true);
       setError(null);
@@ -165,6 +201,7 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
           .eq('user_id', session.user.id)
           .maybeSingle(),
       ]);
+      if (cancelled) return;
 
       const loadErr = waterRes.error ?? mealsRes.error ?? settingsRes.error;
       if (loadErr) {
@@ -173,13 +210,14 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
       }
 
       if (waterRes.data) setWaterEntries(waterRes.data as WaterEntry[]);
-      if (mealsRes.data) {
-        setMeals(mealsRes.data.map((m: any) => ({
-          id: m.id, name: m.name, calories: m.calories,
-          protein: m.protein, carbs: m.carbs, fat: m.fat ?? null,
-          slotId: m.slot_id ?? null,
-        })));
-      }
+      // Se a lista não veio, a tela fica vazia: as refeições de outro dia
+      // não podem aparecer (nem ser apagadas) como se fossem deste
+      setMealsFailed(!!mealsRes.error);
+      setMeals((mealsRes.data ?? []).map((m: any) => ({
+        id: m.id, name: m.name, calories: m.calories,
+        protein: m.protein, carbs: m.carbs, fat: m.fat ?? null,
+        slotId: m.slot_id ?? null,
+      })));
 
       const { data: favData } = await api
         .from('favorite_meals')
@@ -187,6 +225,7 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
         .eq('user_id', session.user.id)
         .order('times_used', { ascending: false })
         .limit(30);
+      if (cancelled) return;
       if (favData) {
         setFavorites(favData.map((f: any) => ({
           id: f.id, name: f.name, calories: f.calories, protein: f.protein,
@@ -196,6 +235,7 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
 
       // Rotina alimentar: cria as 6 refeições padrão na primeira vez
       const { data: slotData, error: slotErr } = await api.rpc('ensure_meal_routine');
+      if (cancelled) return;
       if (slotErr) {
         console.error('Erro ao carregar a rotina:', slotErr);
       } else if (slotData) {
@@ -214,6 +254,7 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
       setLoading(false);
     };
     load();
+    return () => { cancelled = true; };
   }, [session?.user?.id, viewDate]);
 
   // Peso mais recente — recarrega ao voltar para a aba Hidratação,
@@ -318,6 +359,14 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
       .insert({ user_id: session.user.id, ml, date: today })
       .select('id, ml, date')
       .single();
+
+    // O usuário desfez antes de o servidor responder: o registro já saiu da
+    // tela, então o que acabou de ser gravado precisa sair do banco também
+    if (undoneTempIds.current.delete(tempId)) {
+      if (data) await deleteWaterEntry(data as WaterEntry);
+      return;
+    }
+
     if (data) {
       setWaterEntries(prev => prev.map(e => (e.id === tempId ? (data as WaterEntry) : e)));
     } else {
@@ -328,14 +377,28 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
     }
   };
 
+  // Apaga um registro de água já gravado; se falhar, ele volta para a tela
+  const deleteWaterEntry = async (entry: WaterEntry) => {
+    const { error: delErr } = await api
+      .from('water_intake').delete().eq('id', entry.id).eq('user_id', session.user.id);
+    if (delErr) {
+      console.error('Erro ao desfazer registro de água:', delErr);
+      setWaterEntries(prev => (prev.some(e => e.id === entry.id) ? prev : [...prev, entry]));
+      setError(`Não foi possível desfazer o registro: ${delErr.message}`);
+    }
+  };
+
   const undoWater = async () => {
     const todayEntries = waterEntries.filter(e => e.date === today);
     const last = todayEntries[todayEntries.length - 1];
     if (!last) return;
     setWaterEntries(prev => prev.filter(e => e.id !== last.id));
-    if (!last.id.startsWith('temp-')) {
-      await api.from('water_intake').delete().eq('id', last.id).eq('user_id', session.user.id);
+    if (last.id.startsWith('temp-')) {
+      // Ainda gravando: addWater apaga do banco assim que a gravação terminar
+      undoneTempIds.current.add(last.id);
+      return;
     }
+    await deleteWaterEntry(last);
   };
 
   // null = volta para a meta automática, que acompanha o peso (RN03)
@@ -370,6 +433,10 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
   const addMeal = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mealName.trim()) return;
+    // Toque duplo em "Adicionar" gravava a refeição duas vezes
+    if (savingMealRef.current) return;
+    savingMealRef.current = true;
+    setSavingMeal(true);
     const cal = mealCal ? Number(mealCal) : null;
     const prot = mealProt ? Number(mealProt) : null;
     const carbs = mealCarbs ? Number(mealCarbs) : null;
@@ -382,6 +449,8 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
       })
       .select('id, name, calories, protein, carbs, fat, slot_id')
       .single();
+    savingMealRef.current = false;
+    setSavingMeal(false);
 
     if (insertErr) {
       console.error('Erro ao salvar refeição:', insertErr);
@@ -464,6 +533,7 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
 
   // Adiciona uma refeição ao rascunho da rotina (só vai pro banco ao salvar)
   const addRoutineSlot = () => {
+    setRoutineError(null);
     setRoutineDraft(d => [...d, {
       id: `nova-${crypto.randomUUID()}`,
       name: '',
@@ -482,6 +552,13 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
 
   // Salva a rotina inteira: cria, atualiza e remove numa transação só
   const saveRoutine = async () => {
+    // Rotina vazia não fica salva: na próxima abertura o servidor recria as
+    // 6 refeições padrão, e o usuário perderia a rotina sem aviso
+    if (routineDraft.length === 0) {
+      setRoutineError('A rotina precisa de pelo menos uma refeição.');
+      return;
+    }
+    setRoutineError(null);
     setSavingRoutine(true);
     const { data, error: rpcErr } = await api.rpc('save_meal_routine', {
       p_slots: routineDraft.map((x, i) => ({
@@ -500,7 +577,8 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
 
     if (rpcErr) {
       console.error('Erro ao salvar a rotina:', rpcErr);
-      setError(`Não foi possível salvar a rotina: ${rpcErr.message}`);
+      // Mostrado dentro do editor: o aviso geral da página fica atrás dele
+      setRoutineError(`Não foi possível salvar a rotina: ${rpcErr.message}`);
       return;
     }
 
@@ -551,6 +629,9 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
 
   // Registra um favorito no dia/slot atual com um toque
   const addFromFavorite = async (fav: Favorite, slotId: string) => {
+    // Toque duplo no favorito gravava a refeição duas vezes
+    if (addingFavRef.current) return;
+    addingFavRef.current = true;
     const { data, error: insErr } = await api
       .from('meals')
       .insert({
@@ -560,6 +641,7 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
       })
       .select('id, name, calories, protein, carbs, fat, slot_id')
       .single();
+    addingFavRef.current = false;
 
     if (insErr) {
       console.error('Erro ao adicionar favorito:', insErr);
@@ -960,19 +1042,21 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
         <div className="flex items-center justify-between mb-5">
           <div>
             <h3 className="text-sm font-semibold text-[var(--text)] flex items-center gap-2">
-              <UtensilsCrossed size={16} className="text-[var(--load)]" /> Refeições de Hoje
+              <UtensilsCrossed size={16} className="text-[var(--load)]" /> Refeições de {dayLabel}
             </h3>
             <p className="text-xs text-[var(--text-2)] mt-0.5">{meals.length} registradas</p>
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => { setRoutineDraft(slots.map(x => ({ ...x }))); setEditingRoutine(true); }}
+              onClick={() => { setRoutineDraft(slots.map(x => ({ ...x }))); setRoutineError(null); setEditingRoutine(true); }}
               className="flex items-center gap-1.5 text-xs text-[var(--text-2)] hover:text-[var(--text)] bg-[var(--surface-3)] px-3 py-1.5 rounded-lg transition-all"
             >
               Minha rotina <Pencil size={11} />
             </button>
             <button
-              onClick={() => setShowMealForm(p => !p)}
+              // Aberto por aqui, o formulário não pertence a nenhuma refeição da
+              // rotina: sem limpar, valia a última refeição em que se tocou no "+"
+              onClick={() => { setActiveSlot(null); setShowMealForm(p => !p); }}
               className="bg-[var(--surface-3)] hover:bg-[var(--surface-3)] text-[var(--text-2)] hover:text-[var(--text)] p-1.5 rounded-lg transition-all"
             >
               <Plus size={18} className={showMealForm ? 'rotate-45 transition-transform' : 'transition-transform'} />
@@ -1153,9 +1237,10 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
                   />
                   <button
                     type="submit"
-                    className="bg-[var(--btn-bg)] hover:bg-[var(--btn-bg-hover)] text-[var(--btn-fg)] font-semibold px-5 py-2.5 rounded-xl text-sm transition-all"
+                    disabled={savingMeal}
+                    className="bg-[var(--btn-bg)] hover:bg-[var(--btn-bg-hover)] text-[var(--btn-fg)] font-semibold px-5 py-2.5 rounded-xl text-sm transition-all disabled:opacity-60"
                   >
-                    Adicionar
+                    {savingMeal ? 'Salvando...' : 'Adicionar'}
                   </button>
                 </div>
               </div>
@@ -1315,7 +1400,8 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
             );
           })}
 
-          {meals.length === 0 && slots.length > 0 && (
+          {/* Lista que não carregou não é dia vazio: copiar por cima duplicaria as refeições */}
+          {meals.length === 0 && slots.length > 0 && !mealsFailed && (
             <button
               onClick={copyPreviousDay}
               disabled={copying}
@@ -1323,7 +1409,7 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
             >
               {copying
                 ? <><Loader2 size={15} className="animate-spin" /> Copiando...</>
-                : <><Copy size={15} /> Repetir a alimentação de ontem</>}
+                : <><Copy size={15} /> {isToday ? 'Repetir a alimentação de ontem' : 'Repetir a alimentação do dia anterior'}</>}
             </button>
           )}
 
@@ -1464,6 +1550,12 @@ export function Dieta({ session, tab: dietTab, onTabChange: setDietTab }: DietaP
                 {routineDraft.reduce((a, x) => a + x.fatGoal, 0)} g gord
               </span>
             </div>
+
+            {routineError && (
+              <p role="alert" className="mx-5 mb-1 px-3 py-2 rounded-lg text-xs text-[var(--danger)] bg-[var(--danger-soft)]">
+                {routineError}
+              </p>
+            )}
 
             <div className="p-5 pt-3 flex gap-3">
               <button onClick={() => setEditingRoutine(false)} disabled={savingRoutine}

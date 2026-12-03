@@ -32,8 +32,16 @@ export async function saveExercise(exercise: Exercise): Promise<void> {
   if (error) throw error;
 }
 
+/**
+ * Tira o exercício do plano. A linha não é apagada: os registros de treino
+ * (séries, cargas, dias concluídos) apontam para ela, e apagar levaria junto a
+ * sequência, os recordes e a evolução de carga de quem já fez o exercício.
+ */
 export async function deleteExercise(exerciseId: string): Promise<void> {
-  const { error } = await api.from('exercises').delete().eq('id', exerciseId);
+  const { error } = await api
+    .from('exercises')
+    .update({ deleted_at: new Date().toISOString() })
+    .eq('id', exerciseId);
   if (error) throw error;
 }
 
@@ -42,6 +50,7 @@ export async function fetchExercisesByDay(dayId: string): Promise<Exercise[]> {
     .from('exercises')
     .select('id, name, sets, reps, rest, notes, completed')
     .eq('workout_day_id', dayId)
+    .is('deleted_at', null)
     .order('created_at', { ascending: true });
 
   if (error) throw error;

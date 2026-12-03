@@ -22,11 +22,32 @@ import {
   Play,
   WifiOff,
   SkipForward,
+  BookOpen,
 } from 'lucide-react';
 import { Login } from './components/Login';
 import { motion, AnimatePresence } from 'motion/react';
 import { Squad, ViewType, TreinoTab, DietaTab, Exercise } from './types';
 import { muscleGroupOf, MUSCLE_COLORS, type MuscleGroup } from './services/muscleGroups';
+import {
+  useExerciseCatalog,
+  findByName,
+  exerciseSummary,
+  muscleChips,
+  equipmentLabel,
+  levelLabel,
+  normalizeName,
+  type CatalogExercise,
+} from './services/exerciseCatalog';
+import { ExerciseNameInput } from './components/ExerciseNameInput';
+import { dayDoneThisWeek, doneInPlan, setMarks } from './services/workoutProgress';
+import {
+  cancelRestEndNotification,
+  remainingSeconds,
+  scheduleRestEndNotification,
+  showRestEndInBrowser,
+  startRestTimer,
+  type RestTimer,
+} from './services/restTimer';
 import { collectWeekFacts, generateWeeklyReport } from './services/weeklyReport';
 import {
   enfileirar,
@@ -35,7 +56,7 @@ import {
   iniciarSincronizacaoAutomatica,
   type EstadoFila,
 } from './services/offlineQueue';
-import type { WorkoutExercise } from './services/gemini';
+import type { WorkoutExercise } from './services/workoutChat';
 import type { Session } from './services/api';
 
 const Settings = lazy(() => import('./components/Settings').then(module => ({ default: module.Settings })));
@@ -102,6 +123,8 @@ async function fetchCompletedDays(userIds: string[], from: string): Promise<Reco
   const { data, error } = await api.rpc<{ user_id: string; date: string }[]>('completed_training_days', {
     p_user_ids: userIds,
     p_from: from,
+    // As datas dos treinos são do relógio do aparelho; o servidor trabalha em UTC
+    p_tz_offset_minutes: -new Date().getTimezoneOffset(),
   });
   if (error) return null;
   const byUser: Record<string, string[]> = {};
@@ -267,7 +290,11 @@ export default function App() {
     setTimeout(() => setToast(null), 4000);
   }, []);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
-  const [editingExercise, setEditingExercise] = useState<{dayId: string, exercise: Exercise} | null>(null);
+  // isNew: exercício que ainda não está no plano (só entra quando o usuário salva)
+  const [editingExercise, setEditingExercise] = useState<{dayId: string, exercise: Exercise, isNew?: boolean} | null>(null);
+  const [editorError, setEditorError] = useState('');
+  // Base de exercícios (nomes, músculos e passo a passo): services/exerciseCatalog.ts
+  const exerciseCatalog = useExerciseCatalog();
   const [squadId, setSquadId] = useState<string | null>(null);
   const [isPersonal, setIsPersonal] = useState(false);
   const [checkingSquad, setCheckingSquad] = useState(true);
@@ -285,8 +312,10 @@ export default function App() {
   const [progressStats, setProgressStats] = useState<{
     thisWeekByDate: Record<string, number>;
     lastWeekByDate: Record<string, number>;
+    /** Exercícios concluídos em cada data desta semana */
+    thisWeekIdsByDate: Record<string, string[]>;
     loading: boolean;
-  }>({ thisWeekByDate: {}, lastWeekByDate: {}, loading: false });
+  }>({ thisWeekByDate: {}, lastWeekByDate: {}, thisWeekIdsByDate: {}, loading: false });
 
   // Exercícios rastreados pelo usuário (independente do plano)
   type TrackedExercise = { id: string; name: string };
@@ -299,7 +328,7 @@ export default function App() {
 
   // ── Features: set tracking, rest timer, per-set loads, PR ───────────────────
   const [setProgress, setSetProgress] = useState<Record<string, boolean[]>>({});
-  const [restTimer, setRestTimer] = useState<{ exerciseId: string; remaining: number; total: number } | null>(null);
+  const [restTimer, setRestTimer] = useState<RestTimer | null>(null);
   // Cargas por série do dia. Ficam no banco (tabela set_logs) para não sumirem
   // ao trocar de aparelho ou limpar o cache.
   const [setLoadData, setSetLoadData] = useState<Record<string, Array<{ weight: string; reps: string; rpe: string }>>>({});
@@ -312,6 +341,8 @@ export default function App() {
   const [sessao, setSessao] = useState<{ id: string; startedAt: string } | null>(null);
   const [sessaoDuracao, setSessaoDuracao] = useState(0);
   const [pulados, setPulados] = useState<Set<string>>(new Set());
+  // Exercícios concluídos nos outros dias desta semana (para o "Esta semana")
+  const [weekDoneIds, setWeekDoneIds] = useState<Set<string>>(new Set());
   // Estado da fila offline (mostra o aviso de pendências)
   const [fila, setFila] = useState<EstadoFila>({
     pendentes: 0, online: true, sincronizando: false, falhou: false,
@@ -468,6 +499,9 @@ useEffect(() => {
     setSquadLoading(true);
     const today = localDateStr();
     const oneYearAgo = localDateStr(new Date(Date.now() - 365 * 24 * 60 * 60 * 1000));
+    const monday = new Date();
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    const mondayOfThisWeek = localDateStr(monday);
 
     // ── Batch 1: 3 requisições em paralelo ──────────────────────────────────
     const [
@@ -513,12 +547,17 @@ useEffect(() => {
       { data: progressData },
       { data: profilesData },
       completedDays,
+      { data: weekData },
     ] = await Promise.all([
-      api.from('exercises').select('id, name, sets, reps, rest, notes, workout_day_id').in('workout_day_id', dayIds).order('created_at', { ascending: true }),
+      // deleted_at preenchido = exercício tirado do plano (a linha fica por causa do histórico)
+      api.from('exercises').select('id, name, sets, reps, rest, notes, workout_day_id').in('workout_day_id', dayIds).is('deleted_at', null).order('created_at', { ascending: true }),
       api.from('exercise_progress').select('exercise_id, completed').eq('user_id', currentSession.user.id).eq('date', today),
       api.from('profiles').select('id, name, avatar_url').in('id', allUserIds),
       fetchCompletedDays(allUserIds, oneYearAgo),
+      // Concluídos de segunda até ontem: o "completed" de cada exercício só vale para hoje
+      api.from('exercise_progress').select('exercise_id').eq('user_id', currentSession.user.id).eq('completed', true).gte('date', mondayOfThisWeek).lt('date', today),
     ]);
+    setWeekDoneIds(new Set((weekData || []).map((p: any) => p.exercise_id)));
 
     // ── Montar estado completo de uma vez ────────────────────────────────────
     const progressMap = new Map((progressData || []).map((p: any) => [p.exercise_id, p.completed]));
@@ -631,7 +670,7 @@ useEffect(() => {
     const lastWeek = getWeekRange(-1);
 
     const [{ data: thisData }, { data: lastData }] = await Promise.all([
-      api.from('exercise_progress').select('date').eq('user_id', session.user.id).eq('completed', true).gte('date', thisWeek.start).lte('date', thisWeek.end),
+      api.from('exercise_progress').select('date, exercise_id').eq('user_id', session.user.id).eq('completed', true).gte('date', thisWeek.start).lte('date', thisWeek.end),
       api.from('exercise_progress').select('date').eq('user_id', session.user.id).eq('completed', true).gte('date', lastWeek.start).lte('date', lastWeek.end),
     ]);
 
@@ -641,9 +680,15 @@ useEffect(() => {
       return result;
     };
 
+    const idsByDate: Record<string, string[]> = {};
+    for (const row of (thisData ?? []) as { date: string; exercise_id: string }[]) {
+      (idsByDate[row.date] ??= []).push(row.exercise_id);
+    }
+
     setProgressStats({
       thisWeekByDate: countByDate(thisData ?? []),
       lastWeekByDate: countByDate(lastData ?? []),
+      thisWeekIdsByDate: idsByDate,
       loading: false,
     });
   }, [session?.user?.id]);
@@ -746,8 +791,9 @@ useEffect(() => {
       const next = { ...prev };
       for (const day of squad.weeklyPlan) {
         for (const ex of day.exercises) {
-          if (!(ex.id in next)) {
-            next[ex.id] = Array(ex.sets).fill(ex.completed);
+          // Também refaz quando o número de séries mudou no editor
+          if (!(ex.id in next) || next[ex.id].length !== ex.sets) {
+            next[ex.id] = setMarks(next[ex.id], ex.sets, ex.completed);
           }
         }
       }
@@ -755,22 +801,19 @@ useEffect(() => {
     });
   }, [squad.weeklyPlan]);
 
-  // Rest timer countdown + notificação ao zerar
+  // Contagem do descanso na tela. O tempo que falta vem do relógio: com o app
+  // em segundo plano a contagem para, e ao voltar ela precisa estar certa.
+  // No app Android quem avisa o fim é a notificação nativa agendada em
+  // startRest; aqui o aviso só sai no navegador.
   useEffect(() => {
     if (!restTimer) return;
     if (restTimer.remaining <= 0) {
       setRestTimer(null);
-      if ('Notification' in window && Notification.permission === 'granted') {
-        new Notification('Descanse acabou! 💪', {
-          body: 'Hora da próxima série',
-          icon: '/kronos-icon.png',
-          silent: false,
-        });
-      }
+      showRestEndInBrowser();
       return;
     }
     const id = setTimeout(() => {
-      setRestTimer(prev => prev ? { ...prev, remaining: prev.remaining - 1 } : null);
+      setRestTimer(prev => prev ? { ...prev, remaining: remainingSeconds(prev.endsAt) } : null);
     }, 1000);
     return () => clearTimeout(id);
   }, [restTimer]);
@@ -780,7 +823,11 @@ useEffect(() => {
     if (!session?.user?.id || squad.weeklyPlan.length === 0) return;
 
     const exerciseIds = squad.weeklyPlan.flatMap(d => d.exercises.map(e => e.id));
-    if (exerciseIds.length === 0) return;
+    if (exerciseIds.length === 0) {
+      // Plano vazio (ex: squad recém-criado): não sobra carga do plano anterior
+      setSetLoadData({});
+      return;
+    }
 
     const load = async () => {
       const [{ data: logs }, { data: prs }] = await Promise.all([
@@ -815,7 +862,7 @@ useEffect(() => {
           for (const day of squad.weeklyPlan) {
             for (const ex of day.exercises) {
               const done = doneByExercise[ex.id];
-              if (done) next[ex.id] = Array.from({ length: ex.sets }, (_, i) => done[i] ?? false);
+              if (done) next[ex.id] = setMarks(done, ex.sets);
             }
           }
           return next;
@@ -870,7 +917,9 @@ useEffect(() => {
     };
 
     load();
-  }, [session?.user?.id, squad.weeklyPlan.length]); // eslint-disable-line
+    // squad.id: ao criar, entrar ou sair de um squad o plano é outro e as cargas
+    // do dia precisam ser lidas de novo (antes só carregavam ao abrir o app)
+  }, [session?.user?.id, squad.id, squad.weeklyPlan.length]); // eslint-disable-line
 
   // Request notification permission once
   useEffect(() => {
@@ -880,7 +929,7 @@ useEffect(() => {
   }, []);
 
   // ── Returns condicionais (só depois de todos os hooks) ──
-  if (authLoading || checkingSquad) return <div style={{ color: '#fff', padding: 40, background: 'var(--bg)', minHeight: '100vh' }}>Carregando...</div>;
+  if (authLoading || checkingSquad) return <div style={{ color: 'var(--text)', padding: 40, background: 'var(--bg)', minHeight: '100vh' }}>Carregando...</div>;
 
   if (!session) return <Login />;
 
@@ -934,30 +983,108 @@ useEffect(() => {
     }
   };
 
-  const openEditor = (dayId: string, exercise: Exercise) => {
-    setEditingExercise({ dayId, exercise });
+  const startRest = (exerciseId: string, seconds: number) => {
+    setRestTimer(startRestTimer(exerciseId, seconds));
+    scheduleRestEndNotification(seconds);
+  };
+
+  // Encerra o descanso antes da hora (e a notificação agendada). Com uma lista
+  // de exercícios, só encerra se o descanso em andamento for de um deles.
+  const stopRest = (exerciseIds?: string[]) => {
+    if (!restTimer) return;
+    if (exerciseIds && !exerciseIds.includes(restTimer.exerciseId)) return;
+    cancelRestEndNotification();
+    setRestTimer(null);
+  };
+
+  const openEditor = (dayId: string, exercise: Exercise, isNew = false) => {
+    setEditingExercise({ dayId, exercise, isNew });
+    setEditorError('');
     setIsEditorOpen(true);
   };
 
+  // Registro de "concluído/pulado" de um exercício hoje, no formato da fila offline
+  const progressOp = (exerciseId: string, completed: boolean, skipped: boolean) => ({
+    tipo: 'exercise_progress' as const,
+    chave: `${exerciseId}:${localDateStr()}`,
+    dados: {
+      exercise_id: exerciseId,
+      user_id: session.user.id,
+      completed,
+      skipped,
+      date: localDateStr(),
+    },
+  });
+
   const saveExercise = (edited: Exercise) => {
     if (!editingExercise) return;
+    const { dayId, isNew } = editingExercise;
+
+    const name = edited.name.trim();
+    if (!name) {
+      setEditorError('Dê um nome ao exercício.');
+      return;
+    }
     // Campo de séries vazio ou fora da faixa: fica entre 1 e 20
-    const updatedEx = {
+    const updatedEx: Exercise = {
       ...edited,
+      name,
       sets: Number.isFinite(edited.sets) ? Math.min(20, Math.max(1, edited.sets)) : 1,
     };
-    saveExerciseToDB(updatedEx).catch(err => {
-      console.error(err);
-      notify('Não foi possível salvar o exercício.');
-    });
-    setSquad(prev => ({
-      ...prev,
-      weeklyPlan: prev.weeklyPlan.map(day =>
-        day.id === editingExercise.dayId
-          ? { ...day, exercises: day.exercises.map(ex => ex.id === updatedEx.id ? updatedEx : ex) }
-          : day
-      )
-    }));
+
+    if (isNew) {
+      addExerciseToDB(dayId, updatedEx).catch(err => {
+        console.error(err);
+        notify('Não foi possível criar o exercício.');
+        // Não ficou gravado: sai da tela também
+        setSquad(prev => ({
+          ...prev,
+          weeklyPlan: prev.weeklyPlan.map(day =>
+            day.id === dayId ? { ...day, exercises: day.exercises.filter(ex => ex.id !== updatedEx.id) } : day
+          )
+        }));
+      });
+      setSquad(prev => ({
+        ...prev,
+        weeklyPlan: prev.weeklyPlan.map(day =>
+          day.id === dayId ? { ...day, exercises: [...day.exercises, updatedEx] } : day
+        )
+      }));
+    } else {
+      // Mudou o número de séries: a marcação de hoje acompanha, e com ela o
+      // "concluído". Sem isso, 2 séries marcadas continuavam valendo como
+      // exercício completo depois de ele passar para 3 séries.
+      const previous = squad.weeklyPlan
+        .find(day => day.id === dayId)?.exercises
+        .find(ex => ex.id === updatedEx.id);
+      if (previous && previous.sets !== updatedEx.sets) {
+        const marks = setMarks(
+          setProgress[updatedEx.id] ?? Array(previous.sets).fill(previous.completed),
+          updatedEx.sets,
+        );
+        setSetProgress(prev => ({ ...prev, [updatedEx.id]: marks }));
+
+        const allDone = marks.every(Boolean);
+        if (allDone !== previous.completed) {
+          updatedEx.completed = allDone;
+          enfileirar(progressOp(updatedEx.id, allDone, pulados.has(updatedEx.id) && !allDone))
+            .then(() => fetchDiasTreinados());
+        }
+      }
+
+      saveExerciseToDB(updatedEx).catch(err => {
+        console.error(err);
+        notify('Não foi possível salvar o exercício.');
+      });
+      setSquad(prev => ({
+        ...prev,
+        weeklyPlan: prev.weeklyPlan.map(day =>
+          day.id === dayId
+            ? { ...day, exercises: day.exercises.map(ex => ex.id === updatedEx.id ? updatedEx : ex) }
+            : day
+        )
+      }));
+    }
     setIsEditorOpen(false);
     setEditingExercise(null);
   };
@@ -1019,16 +1146,18 @@ useEffect(() => {
     }));
   };
 
+  // Grava no plano o treino que a IA montou. Só termina sem erro quando o
+  // treino está salvo; se algo falhar, lança um erro com a mensagem pronta
+  // para o chat mostrar (o chat dizia "Treino adicionado" sem ter gravado nada).
   const applyAIWorkout = async (dayName: string, focus: string, aiExercises: WorkoutExercise[]) => {
-    const day = squad.weeklyPlan.find(
-      d => d.name.toLowerCase() === dayName.toLowerCase()
-    );
-    if (!day) return;
+    // "Segunda", "segunda" e "Segunda-feira" são o mesmo dia
+    const wanted = normalizeName(dayName);
+    const day = squad.weeklyPlan.find(d => {
+      const name = normalizeName(d.name);
+      return name === wanted || wanted.startsWith(name);
+    });
+    if (!day) throw new Error(`Não encontrei "${dayName}" no seu plano de treino.`);
 
-    // Deleta exercícios existentes do dia
-    await Promise.all(day.exercises.map(ex => deleteExerciseFromDB(ex.id)));
-
-    // Cria os novos exercícios
     const newExercises: Exercise[] = aiExercises.map(ex => ({
       id: crypto.randomUUID(),
       name: ex.name,
@@ -1039,11 +1168,27 @@ useEffect(() => {
       completed: false,
     }));
 
-    // Um por vez, na ordem: a lista do dia é ordenada pela hora de criação
-    for (const ex of newExercises) await addExerciseToDB(day.id, ex);
+    // Primeiro entram os novos, um por vez (a lista do dia é ordenada pela
+    // hora de criação). Os antigos só saem do plano depois: se a conexão cair
+    // no meio, o dia não fica vazio.
+    const saved: Exercise[] = [];
+    try {
+      for (const ex of newExercises) {
+        await addExerciseToDB(day.id, ex);
+        saved.push(ex);
+      }
+      await Promise.all(day.exercises.map(ex => deleteExerciseFromDB(ex.id)));
+    } catch (err) {
+      console.error('Erro ao gravar o treino montado pela IA:', err);
+      // Desfaz o que entrou pela metade e relê o plano do servidor
+      await Promise.allSettled(saved.map(ex => deleteExerciseFromDB(ex.id)));
+      setReloadTick(tick => tick + 1);
+      throw new Error('Não consegui salvar o treino no seu plano. Confira a conexão e tente de novo.');
+    }
 
-    // Atualiza o foco do dia
-    await api.from('workout_days').update({ focus }).eq('id', day.id);
+    // O foco é só um rótulo do dia: se não gravar, o treino continua valendo
+    const { error: focusError } = await api.from('workout_days').update({ focus }).eq('id', day.id);
+    if (focusError) console.error('Erro ao salvar o foco do dia:', focusError);
 
     setSquad(prev => ({
       ...prev,
@@ -1063,18 +1208,18 @@ useEffect(() => {
 
     const newCompleted = !ex.completed;
 
+    // Concluir tira o "pulado": no banco os dois vão no mesmo registro
+    if (newCompleted) {
+      setPulados(prev => {
+        if (!prev.has(exerciseId)) return prev;
+        const s = new Set(prev);
+        s.delete(exerciseId);
+        return s;
+      });
+    }
+
     // Passa pela fila: sem internet fica guardado e sobe depois
-    await enfileirar({
-      tipo: 'exercise_progress',
-      chave: `${exerciseId}:${localDateStr()}`,
-      dados: {
-        exercise_id: exerciseId,
-        user_id: session.user.id,
-        completed: newCompleted,
-        skipped: false,
-        date: localDateStr(),
-      },
-    });
+    await enfileirar(progressOp(exerciseId, newCompleted, false));
 
     setSquad(prev => ({
       ...prev,
@@ -1093,17 +1238,38 @@ useEffect(() => {
   const resetDay = async (dayId: string) => {
     const day = squad.weeklyPlan.find(d => d.id === dayId);
     if (day && day.exercises.length > 0) {
-      const { error } = await api
+      const ids = day.exercises.map(e => e.id);
+      // As séries marcadas hoje também voltam ao zero (peso e repetições
+      // anotados ficam). Antes o contador zerava e as séries continuavam marcadas.
+      const { error: setsError } = await api
+        .from('set_logs')
+        .update({ done: false })
+        .eq('user_id', session.user.id)
+        .eq('date', localDateStr())
+        .in('exercise_id', ids);
+      const { error } = setsError ? { error: setsError } : await api
         .from('exercise_progress')
         .delete()
         .eq('user_id', session.user.id)
         .eq('date', localDateStr())
-        .in('exercise_id', day.exercises.map(e => e.id));
+        .in('exercise_id', ids);
       if (error) {
         console.error('Erro ao resetar o dia:', error);
         notify('Não foi possível resetar o dia.');
         return;
       }
+
+      setSetProgress(prev => {
+        const next = { ...prev };
+        for (const ex of day.exercises) next[ex.id] = Array(ex.sets).fill(false);
+        return next;
+      });
+      setPulados(prev => {
+        const s = new Set(prev);
+        for (const id of ids) s.delete(id);
+        return s;
+      });
+      stopRest(ids);
     }
     setSquad(prev => ({
       ...prev,
@@ -1117,7 +1283,7 @@ useEffect(() => {
   };
 
   const handleSetToggle = (dayId: string, exercise: Exercise, setIndex: number) => {
-    const current = setProgress[exercise.id] ?? Array(exercise.sets).fill(false);
+    const current = setMarks(setProgress[exercise.id], exercise.sets);
     const updated = [...current];
     updated[setIndex] = !updated[setIndex];
 
@@ -1127,19 +1293,14 @@ useEffect(() => {
     setSetProgress(prev => ({ ...prev, [exercise.id]: updated }));
 
     // Registra a série (marcada/desmarcada) junto com peso e reps
-    persistSetLog(
-      exercise.id,
-      setIndex,
-      setLoadData[exercise.id]?.[setIndex] ?? { weight: '', reps: '', rpe: '' },
-      updated[setIndex]
-    );
+    persistSetLog(exercise.id, setIndex, setLoadData[exercise.id]?.[setIndex], updated[setIndex]);
 
     if (allDone && !wasAllDone && !exercise.completed) toggleExercise(dayId, exercise.id);
     if (!allDone && wasAllDone && exercise.completed) toggleExercise(dayId, exercise.id);
 
     if (updated[setIndex]) {
       const secs = parseRestSeconds(exercise.rest);
-      if (secs > 0) setRestTimer({ exerciseId: exercise.id, remaining: secs, total: secs });
+      if (secs > 0) startRest(exercise.id, secs);
 
       // Recorde (RN02): a série concluída supera a maior carga já registrada,
       // ou repete a carga com mais repetições
@@ -1153,7 +1314,7 @@ useEffect(() => {
         setTimeout(() => setPrIds(prev => { const s = new Set(prev); s.delete(exercise.id); return s; }), 6000);
       }
     } else {
-      setRestTimer(prev => prev?.exerciseId === exercise.id ? null : prev);
+      stopRest([exercise.id]);
     }
   };
 
@@ -1161,19 +1322,18 @@ useEffect(() => {
   // handleSetToggle em loop: cada chamada leria o estado antigo e só a
   // última série ficaria marcada na tela.
   const handleExerciseToggle = (dayId: string, exercise: Exercise) => {
-    const saved = setProgress[exercise.id] ?? Array(exercise.sets).fill(exercise.completed);
-    const current = Array.from({ length: exercise.sets }, (_, i) => saved[i] ?? false);
+    const current = setMarks(setProgress[exercise.id], exercise.sets, exercise.completed);
     const target = !current.every(Boolean);
 
     setSetProgress(prev => ({ ...prev, [exercise.id]: Array(exercise.sets).fill(target) }));
 
     current.forEach((done, i) => {
       if (done === target) return;
-      persistSetLog(exercise.id, i, setLoadData[exercise.id]?.[i] ?? { weight: '', reps: '', rpe: '' }, target);
+      persistSetLog(exercise.id, i, setLoadData[exercise.id]?.[i], target);
     });
 
     if (target !== exercise.completed) toggleExercise(dayId, exercise.id);
-    if (!target) setRestTimer(prev => (prev?.exerciseId === exercise.id ? null : prev));
+    if (!target) stopRest([exercise.id]);
   };
 
   const handleLoadChange = (exerciseId: string, setIndex: number, field: 'weight' | 'reps' | 'rpe', val: string) => {
@@ -1199,25 +1359,31 @@ useEffect(() => {
   const persistSetLog = async (
     exerciseId: string,
     setIndex: number,
-    values: { weight: string; reps: string; rpe?: string },
+    values: { weight: string; reps: string; rpe?: string } | undefined,
     done?: boolean
   ) => {
-    const weight = values.weight.trim() === '' ? null : Number(values.weight.replace(',', '.'));
-    const reps = values.reps.trim() === '' ? null : parseInt(values.reps, 10);
-
-    const rpeBruto = values.rpe?.trim();
-    const rpe = !rpeBruto ? null : Math.min(10, Math.max(1, parseInt(rpeBruto, 10)));
-
     const row: Record<string, unknown> = {
       user_id: session.user.id,
       exercise_id: exerciseId,
       date: localDateStr(),
       set_index: setIndex,
-      weight: Number.isFinite(weight as number) ? weight : null,
-      reps: Number.isFinite(reps as number) ? reps : null,
-      rpe: Number.isFinite(rpe as number) ? rpe : null,
       updated_at: new Date().toISOString(),
     };
+
+    // Sem valores na tela (ex: app aberto sem conexão, cargas do dia ainda não
+    // lidas), grava só a marcação: mandar peso vazio apagaria o que já está
+    // salvo no servidor.
+    if (values) {
+      const weight = values.weight.trim() === '' ? null : Number(values.weight.replace(',', '.'));
+      const reps = values.reps.trim() === '' ? null : parseInt(values.reps, 10);
+
+      const rpeBruto = values.rpe?.trim();
+      const rpe = !rpeBruto ? null : Math.min(10, Math.max(1, parseInt(rpeBruto, 10)));
+
+      row.weight = Number.isFinite(weight as number) ? weight : null;
+      row.reps = Number.isFinite(reps as number) ? reps : null;
+      row.rpe = Number.isFinite(rpe as number) ? rpe : null;
+    }
     if (done !== undefined) row.done = done;
 
     await enfileirar({
@@ -1238,17 +1404,16 @@ useEffect(() => {
       return s;
     });
 
-    await enfileirar({
-      tipo: 'exercise_progress',
-      chave: `${exerciseId}:${localDateStr()}`,
-      dados: {
-        exercise_id: exerciseId,
-        user_id: session.user.id,
-        completed: false,
-        skipped: !jaPulado,
-        date: localDateStr(),
-      },
-    });
+    // O registro gravado diz "não concluído": a tela acompanha
+    setSquad(prev => ({
+      ...prev,
+      weeklyPlan: prev.weeklyPlan.map(day => ({
+        ...day,
+        exercises: day.exercises.map(ex => (ex.id === exerciseId && ex.completed ? { ...ex, completed: false } : ex)),
+      })),
+    }));
+
+    await enfileirar(progressOp(exerciseId, false, !jaPulado));
   };
 
   // ── Sessão de treino ──
@@ -1298,26 +1463,17 @@ useEffect(() => {
     fetchDiasTreinados();
   };
 
+  // Abre o editor com um exercício em branco. Ele só entra no plano ao salvar:
+  // antes era gravado na hora, e cancelar deixava um "Novo Exercício" para trás.
   const addExercise = (dayId: string) => {
-    const newEx: Exercise = {
+    openEditor(dayId, {
       id: crypto.randomUUID(),
-      name: 'Novo Exercício',
+      name: '',
       sets: 3,
       reps: '12',
       rest: '60s',
-      completed: false
-    };
-    addExerciseToDB(dayId, newEx).catch(err => {
-      console.error(err);
-      notify('Não foi possível criar o exercício.');
-    });
-    setSquad(prev => ({
-      ...prev,
-      weeklyPlan: prev.weeklyPlan.map(day =>
-        day.id === dayId ? { ...day, exercises: [...day.exercises, newEx] } : day
-      )
-    }));
-    openEditor(dayId, newEx);
+      completed: false,
+    }, true);
   };
 
   const deleteExercise = (dayId: string, exId: string) => {
@@ -1541,7 +1697,7 @@ useEffect(() => {
                 <p className="text-[10px] text-[var(--text-2)] uppercase tracking-[0.14em] font-semibold">Esta semana</p>
                 <div className="flex gap-1.5 mt-3.5">
                   {squad.weeklyPlan.map(day => {
-                    const isDone = day.exercises.length > 0 && day.exercises.every(e => e.completed);
+                    const isDone = dayDoneThisWeek(day, weekDoneIds);
                     return (
                       <span key={day.id} className="w-[9px] h-[9px] rounded-full transition-colors"
                         style={{ background: isDone ? 'var(--accent)' : 'var(--border)' }} />
@@ -1549,7 +1705,7 @@ useEffect(() => {
                   })}
                 </div>
                 <p className="text-[11px] font-medium text-[var(--text-3)] mt-3.5">
-                  {squad.weeklyPlan.filter(d => d.exercises.length > 0 && d.exercises.every(e => e.completed)).length} de{' '}
+                  {squad.weeklyPlan.filter(d => dayDoneThisWeek(d, weekDoneIds)).length} de{' '}
                   {squad.weeklyPlan.filter(d => d.exercises.length > 0).length} treinos
                 </p>
               </div>
@@ -1605,7 +1761,7 @@ useEffect(() => {
                               {squad.weeklyPlan.map((day, idx) => {
                                 const isActive = idx === activeDayIndex;
                                 const isToday = idx === todayIndex;
-                                const isDone = day.exercises.length > 0 && day.exercises.every(e => e.completed);
+                                const isDone = dayDoneThisWeek(day, weekDoneIds);
                                 return (
                                   <button key={day.id}
                                     onClick={() => { setActiveDayIndex(idx); setShowDayPicker(false); }}
@@ -1656,7 +1812,7 @@ useEffect(() => {
                       <ExerciseItem
                         key={ex.id}
                         exercise={ex}
-                        setsDone={setProgress[ex.id] ?? Array(ex.sets).fill(ex.completed)}
+                        setsDone={setMarks(setProgress[ex.id], ex.sets, ex.completed)}
                         loadData={setLoadData[ex.id] ?? []}
                         onSetToggle={(setIndex) => handleSetToggle(activeDayId, ex, setIndex)}
                         onToggleAll={() => handleExerciseToggle(activeDayId, ex)}
@@ -1666,6 +1822,7 @@ useEffect(() => {
                         skipped={pulados.has(ex.id)}
                         onSkip={() => pularExercicio(ex.id)}
                         showEdit={false}
+                        guide={findByName(exerciseCatalog, ex.name)}
                       />
                     ))
                   ) : (
@@ -1738,7 +1895,7 @@ useEffect(() => {
                   <div className="space-y-2">
                     {squad.weeklyPlan.map((day, idx) => {
                       const isToday = idx === todayIndex;
-                      const isDone = day.exercises.length > 0 && day.exercises.every(e => e.completed);
+                      const isDone = dayDoneThisWeek(day, weekDoneIds);
                       return (
                         <div key={day.id} className={`flex items-center gap-3 py-1.5 px-2 rounded-lg transition-colors ${isToday ? 'bg-[var(--surface-3)]' : ''}`}>
                           <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
@@ -1765,7 +1922,7 @@ useEffect(() => {
                 {/* Day selector */}
                 <div className="flex gap-2 mb-4 overflow-x-auto pb-1" style={{ scrollbarWidth: 'none' }}>
                   {squad.weeklyPlan.map((day, idx) => {
-                    const isDone = day.exercises.length > 0 && day.exercises.every(e => e.completed);
+                    const isDone = dayDoneThisWeek(day, weekDoneIds);
                     const isToday = idx === todayIndex;
                     const isSelected = idx === selectedWeekDay;
                     return (
@@ -1935,7 +2092,8 @@ useEffect(() => {
               return localDateStr(d);
             });
 
-            const { thisWeekByDate, lastWeekByDate, loading } = progressStats;
+            const { thisWeekByDate, lastWeekByDate, thisWeekIdsByDate, loading } = progressStats;
+            const planIds = new Set(squad.weeklyPlan.flatMap(d => d.exercises.map(e => e.id)));
 
             const totalDone       = Object.values(thisWeekByDate).reduce((a, b) => a + b, 0);
             const daysCompleted   = Object.keys(thisWeekByDate).length;
@@ -1958,7 +2116,7 @@ useEffect(() => {
             const volume: Record<string, number> = {};
             for (const day of squad.weeklyPlan) {
               for (const ex of day.exercises) {
-                const g = muscleGroupOf(ex.name);
+                const g = muscleGroupOf(ex.name, findByName(exerciseCatalog, ex.name)?.musculos);
                 volume[g] = (volume[g] ?? 0) + (ex.sets || 0);
               }
             }
@@ -2245,7 +2403,7 @@ useEffect(() => {
                   <div className="divide-y divide-[var(--surface-3)]">
                     {weekDates.map((dateKey, i) => {
                       const day = squad.weeklyPlan[i];
-                      const completed = thisWeekByDate[dateKey] ?? 0;
+                      const completed = doneInPlan(thisWeekIdsByDate[dateKey], planIds);
                       const planned   = day?.exercises.length ?? 0;
                       const isToday   = i === todayIndex;
                       const isDone    = planned > 0 && completed >= planned;
@@ -2345,9 +2503,10 @@ useEffect(() => {
             exit={{ opacity: 0, y: -10 }}
             role={toast.kind === 'erro' ? 'alert' : 'status'}
             className={`fixed top-4 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl shadow-2xl text-sm font-semibold border ${
+              // Fundo sólido e cores do tema: legível nos dois temas e por cima do conteúdo
               toast.kind === 'ok'
-                ? 'bg-[var(--accent-soft)] border-[var(--accent-line)] text-[var(--accent)]'
-                : 'bg-[var(--danger-soft)] border-[var(--danger)] text-red-300'
+                ? 'bg-[var(--surface)] border-[var(--accent-line)] text-[var(--accent)]'
+                : 'bg-[var(--surface)] border-[var(--danger)] text-[var(--danger)]'
             }`}
           >
             {toast.text}
@@ -2375,10 +2534,10 @@ useEffect(() => {
               role="dialog"
               aria-modal="true"
               aria-labelledby="editor-exercicio-titulo"
-              className="bg-[var(--surface)] border border-[var(--border)] w-full max-w-md rounded-3xl overflow-hidden shadow-2xl"
+              className="bg-[var(--surface)] border border-[var(--border)] w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-3xl shadow-2xl"
             >
               <div className="p-6 border-b border-[var(--border)] flex justify-between items-center">
-                <h3 id="editor-exercicio-titulo" className="text-xl font-bold">Editar Exercício</h3>
+                <h3 id="editor-exercicio-titulo" className="text-xl font-bold">{editingExercise.isNew ? 'Novo Exercício' : 'Editar Exercício'}</h3>
                 <button onClick={() => setIsEditorOpen(false)} aria-label="Fechar"
                   className="min-w-11 min-h-11 flex items-center justify-center text-[var(--text-2)] hover:text-[var(--text)] transition-colors">
                   <Plus className="rotate-45" aria-hidden="true" />
@@ -2387,12 +2546,30 @@ useEffect(() => {
               <div className="p-6 space-y-4">
                 <div>
                   <label htmlFor="editor-nome" className="text-xs font-bold text-[var(--text-2)] uppercase mb-1 block">Nome do Exercício</label>
-                  <input id="editor-nome" 
-                    type="text" 
+                  <ExerciseNameInput
+                    id="editor-nome"
+                    selectOnFocus
+                    autoFocus={editingExercise.isNew}
                     value={editingExercise.exercise.name}
-                    onChange={(e) => setEditingExercise({ ...editingExercise, exercise: { ...editingExercise.exercise, name: e.target.value } })}
-                    className="w-full bg-[var(--surface-3)] border-none rounded-xl px-4 py-3 text-sm focus:ring-2 focus:ring-[var(--accent)] outline-none"
+                    onChange={name => {
+                      setEditorError('');
+                      setEditingExercise({ ...editingExercise, exercise: { ...editingExercise.exercise, name } });
+                    }}
+                    placeholder="Digite para buscar — ex: supino"
+                    className="w-full bg-[var(--surface-3)] border-none rounded-xl px-4 py-3 text-sm text-[var(--text)] placeholder:text-[var(--text-3)] focus:ring-2 focus:ring-[var(--accent)] outline-none"
                   />
+                  {(() => {
+                    const match = findByName(exerciseCatalog, editingExercise.exercise.name);
+                    return match ? (
+                      <p className="text-[11px] text-[var(--text-2)] mt-1.5">
+                        Da base de exercícios: {exerciseSummary(match)}
+                        {match.nivel ? ` · ${levelLabel(match.nivel)}` : ''}
+                      </p>
+                    ) : null;
+                  })()}
+                  {editorError && (
+                    <p role="alert" className="text-xs font-semibold text-[var(--danger)] mt-1.5">{editorError}</p>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div>
@@ -2470,8 +2647,8 @@ useEffect(() => {
               transition={{ type: 'spring', stiffness: 400, damping: 30 }}
               className="fixed bottom-24 md:bottom-8 left-4 right-4 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[380px] z-50"
             >
-              <div className="flex items-center gap-4 rounded-2xl border border-[var(--border-strong)] px-[18px] py-3.5 shadow-2xl backdrop-blur-xl"
-                style={{ background: 'rgba(22,22,22,0.96)' }}>
+              {/* Fundo do tema: com a cor escura fixa o texto sumia no tema claro */}
+              <div className="flex items-center gap-4 rounded-2xl border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text)] px-[18px] py-3.5 shadow-2xl">
 
                 <div className="relative w-[52px] h-[52px] flex-none">
                   <svg viewBox="0 0 52 52" className="w-[52px] h-[52px] -rotate-90">
@@ -2494,7 +2671,7 @@ useEffect(() => {
                 </div>
 
                 <button
-                  onClick={() => setRestTimer(null)}
+                  onClick={() => stopRest()}
                   className="flex-none bg-[var(--bg)] border border-[var(--border-strong)] rounded-lg px-3.5 py-2.5 text-xs font-semibold text-[var(--text)] hover:border-[var(--text-3)] transition-colors"
                 >
                   Pular
@@ -2541,7 +2718,7 @@ function formatRestDisplay(rest: string): string {
 
 function ExerciseItem({
   exercise, setsDone, loadData, onSetToggle, onToggleAll, onLoadChange, isPR = false, previous,
-  skipped = false, onSkip, onEdit, showEdit = true,
+  skipped = false, onSkip, onEdit, showEdit = true, guide,
 }: {
   exercise: Exercise;
   setsDone: boolean[];
@@ -2557,8 +2734,11 @@ function ExerciseItem({
   onSkip?: () => void;
   onEdit?: () => void;
   showEdit?: boolean;
+  /** O mesmo exercício na base de exercícios: músculos e passo a passo */
+  guide?: CatalogExercise;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const doneCount = setsDone.filter(Boolean).length;
   const allDone = doneCount === exercise.sets;
 
@@ -2701,11 +2881,60 @@ function ExerciseItem({
               {previous && (
                 <p className="text-[11.5px] text-[var(--text-3)] mt-0.5">Anterior: {previous}</p>
               )}
+
+              {guide && guide.passos.length > 0 && (
+                <ExerciseGuide exercise={guide} open={showGuide} onToggle={() => setShowGuide(v => !v)} />
+              )}
             </div>
           </motion.div>
         )}
       </AnimatePresence>
     </motion.div>
+  );
+}
+
+// ── Passo a passo da base de exercícios ───────────────────────────────────────
+function ExerciseGuide({ exercise, open, onToggle }: { exercise: CatalogExercise; open: boolean; onToggle: () => void }) {
+  const chips = muscleChips(exercise);
+
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="min-h-11 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent)] hover:underline"
+      >
+        <BookOpen size={14} aria-hidden="true" />
+        {open ? 'Esconder passo a passo' : 'Como fazer'}
+      </button>
+
+      {open && (
+        <div className="rounded-lg border border-[var(--border)] bg-[var(--bg)] p-3.5 space-y-3">
+          <div className="flex flex-wrap gap-1.5" aria-label="Músculos trabalhados">
+            {chips.map(chip => (
+              <span key={chip.slug}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                  chip.main ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--surface-3)] text-[var(--text-2)]'
+                }`}>
+                {chip.text}
+              </span>
+            ))}
+          </div>
+
+          <ol className="list-decimal pl-5 space-y-1.5 text-[12.5px] leading-relaxed text-[var(--text-2)]">
+            {exercise.passos.map((step, i) => <li key={i}>{step}</li>)}
+          </ol>
+
+          <p className="text-[11px] text-[var(--text-3)]">
+            {[
+              exercise.equipamento ? equipmentLabel(exercise.equipamento) : null,
+              exercise.nivel ? levelLabel(exercise.nivel) : null,
+            ].filter(Boolean).join(' · ')}
+          </p>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -2775,16 +3004,18 @@ function LoadTracker({
 
       {/* Form criar */}
       {adding && (
-        <div className="bg-[var(--surface)] border border-[var(--accent-line)] rounded-xl p-4 mb-4 flex gap-2 items-center">
-          <input
-            autoFocus
-            aria-label="Nome do exercício"
-            value={newName}
-            onChange={e => setNewName(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { setNewName(''); setAdding(false); } }}
-            placeholder="Nome do exercício — ex: Supino"
-            className="flex-1 bg-[var(--bg)] border border-[var(--border-strong)] rounded-lg px-3 py-2.5 text-sm text-[var(--text)] placeholder-[var(--text-3)] outline-none focus:border-[var(--accent-line)] transition-colors"
-          />
+        <div className="bg-[var(--surface)] border border-[var(--accent-line)] rounded-xl p-4 mb-4 flex gap-2 items-start">
+          <div className="flex-1 min-w-0">
+            <ExerciseNameInput
+              autoFocus
+              aria-label="Nome do exercício"
+              value={newName}
+              onChange={setNewName}
+              onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') { setNewName(''); setAdding(false); } }}
+              placeholder="Nome do exercício — ex: Supino"
+              className="w-full bg-[var(--bg)] border border-[var(--border-strong)] rounded-lg px-3 py-2.5 text-sm text-[var(--text)] placeholder-[var(--text-3)] outline-none focus:border-[var(--accent-line)] transition-colors"
+            />
+          </div>
           <button onClick={commit} disabled={creating}
             className="px-4 py-2.5 bg-[var(--accent)] hover:bg-[var(--btn-bg-hover)] disabled:opacity-60 rounded-lg text-xs text-[var(--btn-fg)] font-semibold min-w-[64px] transition-all">
             {creating ? '...' : 'Criar'}

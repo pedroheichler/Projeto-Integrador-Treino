@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pasta do cache do app em que a câmera grava as fotos (PhotoPicker) -->
+<paths>
+    <cache-path name="camera" path="camera/" />
+</paths>

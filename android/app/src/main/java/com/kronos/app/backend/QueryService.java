@@ -8,6 +8,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -40,6 +41,11 @@ public class QueryService {
         "exercise_progress", "set_logs", "workout_sessions", "tracked_exercises",
         "exercise_loads", "water_intake", "diet_settings", "meal_slots", "meals",
         "favorite_meals", "body_weight", "body_measurements"
+    ));
+
+    /** Colunas de horário (no servidor são timestamptz; aqui, texto ISO-8601 em UTC) */
+    private static final Set<String> TIMESTAMPS = new HashSet<>(Arrays.asList(
+        "created_at", "updated_at", "started_at", "ended_at", "deleted_at"
     ));
 
     private final Database database;
@@ -201,7 +207,12 @@ public class QueryService {
                     ContentValues values = values(table, row, userId);
                     Long existing = findByConflict(db, table, conflict, values);
                     if (existing != null) {
-                        db.update(table.name, values, "rowid = ?", new String[]{existing.toString()});
+                        // A chave da linha que já existe não muda (nem vira null se o cliente mandou id: null)
+                        ContentValues changes = new ContentValues(values);
+                        for (String key : table.primaryKey) changes.remove(key);
+                        if (changes.size() > 0) {
+                            db.update(table.name, changes, "rowid = ?", new String[]{existing.toString()});
+                        }
                         rowIds.add(existing);
                     } else {
                         ensureId(table, values);
@@ -255,9 +266,34 @@ public class QueryService {
 
     private void delete(TableInfo table, String userId, JSONObject query) throws ApiException, JSONException {
         Where where = scopedWhere(table, userId, query);
+        SQLiteDatabase db = database.getWritableDatabase();
+
         synchronized (database) {
-            database.getWritableDatabase().delete(table.name, where.sql.substring(" WHERE ".length()), where.argsArray());
+            db.beginTransaction();
+            try {
+                List<String> squadsLeft = new ArrayList<>();
+                if (table.name.equals("squad_members")) {
+                    try (Cursor c = db.rawQuery("SELECT squad_id FROM squad_members" + where.sql, where.argsArray())) {
+                        while (c.moveToNext()) squadsLeft.add(c.getString(0));
+                    }
+                }
+
+                db.delete(table.name, where.sql.substring(" WHERE ".length()), where.argsArray());
+                for (String squadId : squadsLeft) promoteAdminIfMissing(db, squadId);
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
         }
+    }
+
+    /** Se o admin saiu, o membro mais antigo assume: o squad nunca fica sem admin. */
+    private static void promoteAdminIfMissing(SQLiteDatabase db, String squadId) {
+        db.execSQL(
+            "UPDATE squad_members SET role = 'admin' WHERE id = (" +
+            "  SELECT id FROM squad_members WHERE squad_id = ? ORDER BY created_at, rowid LIMIT 1) " +
+            "AND NOT EXISTS (SELECT 1 FROM squad_members WHERE squad_id = ? AND role = 'admin')",
+            new Object[]{squadId, squadId});
     }
 
     /** Filtros do cliente + "só as linhas do usuário" nas tabelas com dono. */
@@ -294,9 +330,9 @@ public class QueryService {
         }
     }
 
-    /** Gera o id (UUID) quando a tabela usa id texto e o cliente não mandou. */
+    /** Gera o id (UUID) quando a tabela usa id texto e o cliente não mandou (ou mandou null). */
     private static void ensureId(TableInfo table, ContentValues values) {
-        if (table.primaryKey.size() == 1 && table.primaryKey.get(0).equals("id") && !values.containsKey("id")) {
+        if (table.primaryKey.size() == 1 && table.primaryKey.get(0).equals("id") && values.get("id") == null) {
             values.put("id", Rows.newId());
         }
     }
@@ -310,6 +346,7 @@ public class QueryService {
             Object value = row.opt(key);
 
             if (value == null || value == JSONObject.NULL) values.putNull(column);
+            else if (TIMESTAMPS.contains(column)) values.put(column, timestamp(table, column, value));
             else if (value instanceof Boolean) values.put(column, ((Boolean) value) ? 1 : 0);
             else if (value instanceof Integer || value instanceof Long) values.put(column, ((Number) value).longValue());
             else if (value instanceof Number) values.put(column, ((Number) value).doubleValue());
@@ -319,6 +356,19 @@ public class QueryService {
         String owner = table.ownerColumn();
         if (forcedOwner != null && owner != null) values.put(owner, forcedOwner);
         return values;
+    }
+
+    /**
+     * Horário vindo do cliente, regravado no formato do banco (UTC, com
+     * milissegundos). A conta da sequência (RN01) lê a data desse texto,
+     * então ele não pode ficar em outro fuso nem em outro formato.
+     */
+    private static String timestamp(TableInfo table, String column, Object value) throws ApiException {
+        try {
+            return Rows.iso(OffsetDateTime.parse(value.toString().trim()).toInstant());
+        } catch (RuntimeException invalid) {
+            throw new ApiException(400, "Valor inválido para " + table.name + "." + column + ".");
+        }
     }
 
     private static List<JSONObject> rowsOf(Object raw) throws ApiException, JSONException {
@@ -372,22 +422,36 @@ public class QueryService {
                     if (isNull) where.and(column + " IS NOT NULL");
                     else where.and(column + " <> ?", value);
                     break;
-                case "gt":  where.and(column + " > ?", value); break;
-                case "gte": where.and(column + " >= ?", value); break;
-                case "lt":  where.and(column + " < ?", value); break;
-                case "lte": where.and(column + " <= ?", value); break;
+                case "gt":
+                case "gte":
+                case "lt":
+                case "lte": {
+                    // Comparação sem valor não tem resposta: 400, como no servidor
+                    if (isNull) {
+                        throw new ApiException(400,
+                            "Filtro sem valor em " + table.name + "." + filter.optString("column") + ".");
+                    }
+                    String sign = op.equals("gt") ? " > ?" : op.equals("gte") ? " >= ?" : op.equals("lt") ? " < ?" : " <= ?";
+                    where.and(column + sign, value);
+                    break;
+                }
                 case "in":
                 case "not.in": {
-                    JSONArray list = value instanceof JSONArray ? (JSONArray) value : new JSONArray();
-                    if (list.length() == 0) {
+                    // Os nulls da lista são ignorados (NULL nunca casa com IN)
+                    List<Object> items = new ArrayList<>();
+                    if (value instanceof JSONArray) {
+                        JSONArray list = (JSONArray) value;
+                        for (int j = 0; j < list.length(); j++) {
+                            if (!list.isNull(j)) items.add(list.get(j));
+                        }
+                    }
+                    if (items.isEmpty()) {
                         // IN () vazio: nada casa (ou tudo, no NOT IN)
                         where.and(op.equals("in") ? "0" : "1");
                         break;
                     }
-                    Object[] items = new Object[list.length()];
-                    for (int j = 0; j < list.length(); j++) items[j] = list.get(j);
                     where.and(column + (op.equals("in") ? " IN (" : " NOT IN (") +
-                        Rows.placeholders(items.length) + ")", items);
+                        Rows.placeholders(items.size()) + ")", items.toArray());
                     break;
                 }
                 case "is":

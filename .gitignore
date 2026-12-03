@@ -9,3 +9,6 @@ coverage/
 # O exemplo vai para o repositório; o .env com valores reais não
 !.env.example
 .vscode/
+
+# Configurações do Android Studio / IntelliJ
+.idea/

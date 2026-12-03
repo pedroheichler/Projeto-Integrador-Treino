@@ -51,13 +51,14 @@ Para testar as telas de IA sem chave e sem custo, suba o servidor com `KRONOS_FA
 ./gradlew test
 ```
 
-São 38 testes que sobem o servidor inteiro sobre um PostgreSQL embutido e falam com ele por HTTP, como a interface faz. A API da Anthropic é trocada por um servidor falso (`FakeAnthropic`), então os testes não usam chave nem gastam créditos.
+São 48 testes. Quase todos sobem o servidor inteiro sobre um PostgreSQL embutido e falam com ele por HTTP, como a interface faz. A API da Anthropic é trocada por um servidor falso (`FakeAnthropic`), então os testes não usam chave nem gastam créditos.
 
 | Arquivo | O que cobre |
 |---|---|
 | `AuthTest` | RF01: cadastro, login, logout, sessão inválida |
 | `QueryTest` | CRUD genérico, formatos de data, upsert e isolamento de dados entre usuários e squads |
-| `BusinessRulesTest` | RN01 (sequência), RN02 (recorde), RN04 (admin do squad), sessão de treino e dieta |
+| `BusinessRulesTest` | RN01 (sequência, inclusive com exercício tirado do plano e com o fuso do usuário), RN02 (recorde), RN04 (admin do squad), sessão de treino e dieta |
+| `web/ErrorHandlerTest` | Banco fora do ar responde 503 (a interface trata como "sem conexão"); dado recusado responde 400 |
 | `ai/AiTest` | RF07 e RN05: chat em streaming, ferramenta de treino, análise de comida |
 | `FilesTest` | Envio de fotos de perfil e de squad |
 
@@ -94,6 +95,8 @@ Sobe o PostgreSQL e o servidor na porta 8080. Para ligar a IA, defina também `A
 2. Crie um serviço web a partir deste repositório, com a pasta `server` como raiz e o `Dockerfile` dela.
 3. Defina `DATABASE_URL` (a hospedagem costuma oferecer esse valor pronto) e, se quiser a IA, `ANTHROPIC_API_KEY`.
 4. Confira em `https://seu-endereco/api/health`: a resposta deve ser `{"data":"ok"}`.
+
+No Render, os passos 1 a 3 podem ser feitos de uma vez: o arquivo `render.yaml`, na raiz do repositório, descreve o banco e o serviço. No painel, escolha **New > Blueprint**, aponte para o repositório e informe a `ANTHROPIC_API_KEY` quando o Render pedir.
 
 ## Ligar o app ao servidor
 
