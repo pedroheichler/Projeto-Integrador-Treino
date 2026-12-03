@@ -18,7 +18,7 @@ Gabriel e Pedro ficam ao lado: a banca pode fazer perguntas a qualquer um dos tr
 
 ## Slide 4 — Produto (1 min)
 
-> "O aplicativo já está funcionando no Android. Ele é um app nativo em Java, com um servidor e um banco SQLite dentro do próprio celular, então funciona mesmo sem internet. As telas são feitas em React e TypeScript. A conta é protegida: a senha nunca é guardada como texto, só como hash, e cada usuário só enxerga os próprios dados."
+> "O aplicativo já está funcionando no Android. Ele é um app nativo em Java, com um servidor e um banco SQLite dentro do próprio celular, então funciona mesmo sem internet. As telas são feitas em React e TypeScript. A conta é protegida: a senha nunca é guardada como texto, só como hash, e cada usuário só enxerga os próprios dados. E tem o servidor na nuvem, em Spring Boot com PostgreSQL: ele guarda os dados fora do celular, liga o squad entre aparelhos diferentes e é quem conversa com a IA, para a chave nunca ficar dentro do app."
 
 Se der tempo, mostrar o app no celular por uns 20 segundos: a tela Hoje com o treino do dia e o cartão "Treino adicionado" depois de pedir um treino à IA.
 
@@ -28,7 +28,7 @@ Se der tempo, mostrar o app no celular por uns 20 segundos: a tela Hoje com o tr
 
 ## Slide 6 — Próximos passos (45 s)
 
-> "O aplicativo já funciona de ponta a ponta, inclusive com o servidor na nuvem, que guarda os dados fora do celular e permite o squad entre celulares diferentes. Os próximos passos para virar produto são: publicar na Play Store, para qualquer pessoa instalar; colocar uma imagem de cada exercício mostrando a postura correta; depois vídeos curtos de execução; e trocar aos poucos as telas para Java nativo, uma de cada vez."
+> "Nada disto está no aplicativo ainda: é o que vem depois. Os próximos passos para virar produto são: publicar na Play Store, para qualquer pessoa instalar; colocar uma imagem de cada exercício mostrando a postura correta; depois vídeos curtos de execução; e trocar aos poucos as telas para Java nativo, uma de cada vez."
 
 ## Slide 7 — Encerramento (15 s)
 
